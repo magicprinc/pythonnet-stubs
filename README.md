@@ -1,65 +1,193 @@
 # stubgen
 
-Generate stubs for .NET libraries
+[![CI](https://github.com/magicprinc/pythonnet-stubs/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/magicprinc/pythonnet-stubs/actions/workflows/ci.yml)
+[![CodeQL](https://github.com/magicprinc/pythonnet-stubs/actions/workflows/codeql.yml/badge.svg?branch=master)](https://github.com/magicprinc/pythonnet-stubs/actions/workflows/codeql.yml)
+[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/magicprinc/pythonnet-stubs/badge)](https://scorecard.dev/viewer/?uri=github.com/magicprinc/pythonnet-stubs)
+[![Python](https://img.shields.io/badge/python-3.13%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
+[![License: MIT](https://img.shields.io/github/license/magicprinc/pythonnet-stubs)](LICENSE)
 
-Python.NET Stub Generator
+`stubgen` generates type stubs (`.pyi`) for .NET assemblies using Python.NET
+(`pythonnet`). It extracts assembly metadata and compiler XML documentation into
+JSON files, then builds a namespace-based stub package with Python docstrings.
 
-## Usage:
+## Requirements
 
-    usage: stubgen [-h] [-v] [--verbose] [-o OUTPUT_DIR] [-m] command ...
-    
-    A library for generating stubs of .NET libraries
-    
-    positional arguments:
-        command
-            extract             extract types from assemblies to json
-            build               build stub file tree
-    
-    options:
-        -h, --help            show this help message and exit
-        -v, --version         show program's version number and exit
-        --verbose             set log level to DEBUG
-        -o OUTPUT_DIR, --output-dir OUTPUT_DIR
-                              path to output directory [default: .]
-        -m, --multi-threaded  flag to use multi threading
+- Python 3.13 or newer.
+- `pythonnet>=3.0.0` and a .NET runtime it can load:
+  - Windows: .NET Framework (`PYTHONNET_RUNTIME=netfx`, used by CI).
+  - Linux: .NET runtime with CoreCLR (`PYTHONNET_RUNTIME=coreclr`, used by CI
+    with .NET 8).
+- `ruff` when formatting generated stubs with `build --format-files` or running
+  the formatting tests. It is included in the `tests` extra.
+- The assemblies to extract. If `<assembly>.xml` exists next to
+  `<assembly>.dll`, compiler XML documentation is read as well.
 
-## Extract:
+## Installation
 
-Generates a skeleton file for each assembly and a doc file for each namespace.
+Install from a checkout:
 
-    usage: stubgen extract [-h] [-s] [-p PATH] [-a | -b | -c] [-w] [assemblies ...]
+```bash
+python -m pip install .
+```
 
-    positional arguments:
-        assemblies            names of dll assemblies to process
-    
-    options:
-        -h, --help            show this help message and exit
-        -s, --skip-failed     skips failed assemblies
-        -p PATH, --path PATH  additional directories to add to the path
-        -a, --all             process all assemblies
-        -b, --built_in        process built-in assemblies
-        -c, --core            process core assemblies
-        -w, --overwrite       overwrite existing files
+For tests and static checks:
 
-## Build Usage:
+```bash
+python -m pip install ".[tests]"
+```
 
-Generates stub files for each namespace in the skeleton files provided. Can optionally include doc strings provided in doc files. 
+From the repository root without installing, prefix commands with
+`PYTHONPATH=src` (Windows PowerShell: `$env:PYTHONPATH = "src"`). The console
+script `stubgen` is equivalent to `python -m stubgen`.
 
-    usage: stubgen build [-h] [-l LINE_LENGTH] [-f] skeletons docs
+## Command line
 
-    positional arguments:
-        skeletons             glob to the skeleton files
-        docs                  glob to the doc files
-    
-    options:
-        -h, --help            show this help message and exit
-        -l LINE_LENGTH, --line-length LINE_LENGTH
-                              process core assemblies
-        -f, --format-files    format generated stub files
-    
+```text
+usage: stubgen [-h] [-v] [--verbose] [-o OUTPUT_DIR] [-t THREADS] command ...
+```
 
-## Examples:
+Global options must come before the subcommand:
 
-    python -m stubgen -o output extract --overwrite mscorlib System System.Core
+| Option | Description |
+| --- | --- |
+| `-v`, `--version` | Show the installed version (`0.0.0+source` without package metadata). |
+| `--verbose` | Set log level to `DEBUG`. |
+| `-o`, `--output-dir DIR` | Output directory, created if missing. Default: `.`. |
+| `-t`, `--threads N` | Number of worker threads. Default: `1`. |
 
-    python -m stubgen -o stubs build -f output/*_skeleton.json output/*_doc.json
+Use `python -m stubgen --help`, `python -m stubgen extract --help` and
+`python -m stubgen build --help` for the authoritative option lists.
+
+### `extract`
+
+```text
+usage: stubgen extract [-h] [-s] [-p PATHS] [-a | -b | -c] [assemblies ...]
+```
+
+Loads each assembly through Python.NET (`clr.AddReference`) and writes two files
+per assembly into `-o/--output-dir`:
+
+- `<AssemblyName>_<Version>_skeleton.json` — extracted types, members, and
+  relationships.
+- `<AssemblyName>_<Version>_doc.json` — the documentation tree for the
+  assembly, populated from its compiler XML documentation when available.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `assemblies` | Names of DLL assemblies to process. |
+| `-s`, `--skip-failed` | Log failed assemblies and continue instead of aborting. |
+| `-p`, `--path DIR` | Additional directory appended to `sys.path`; repeatable (`-p dir1 -p dir2`). |
+| `-a`, `--all` | Process all predefined, built-in, and core assemblies. |
+| `-b`, `--built_in` | Process built-in assemblies (`clr`, `clrmodule`, `mscorlib`). |
+| `-c`, `--core` | Process core assemblies (`mscorlib`, `System`, `System.Core`). |
+
+`-a`, `-b`, and `-c` are mutually exclusive. Existing output files are
+overwritten.
+
+#### XML documentation
+
+The C# compiler can emit XML documentation next to the assembly (for example
+`<GenerateDocumentationFile>true</GenerateDocumentationFile>` or `/doc`).
+`extract` checks for a file with the same name as the assembly and a `.xml`
+suffix (`MyLib.dll` → `MyLib.xml`). It reads member `summary`, `value`,
+`remarks`, `param`, `returns`/`return`, and `exception` elements, simplifies
+`see`/`seealso` references, and resolves `paramref`/`typeparamref` names.
+Missing or unreadable XML logs a warning; the doc JSON is still written from the
+skeleton with empty documentation.
+
+`build` turns these docs into generated Python docstrings containing the
+summary/remarks and `:param`, `:return:`, and `:except` fields, with quotes and
+backslashes escaped.
+
+### `build`
+
+```text
+usage: stubgen build [-h] [-l LINE_LENGTH] [-f] skeletons docs
+```
+
+Merges the matching skeleton and doc JSON files and writes a stub tree under
+`-o/--output-dir`. Each top-level namespace becomes `<Namespace>-stubs` and
+nested namespaces become subpackages, with an `__init__.pyi` per namespace
+(for example `System.Collections` → `System-stubs/Collections/__init__.pyi`).
+
+| Option / argument | Description |
+| --- | --- |
+| `skeletons` | Relative glob pattern for skeleton JSON files. |
+| `docs` | Relative glob pattern for doc JSON files. |
+| `-l`, `--line-length N` | Maximum generated line/docstring length in characters. Default: `100`. |
+| `-f`, `--format-files` | Run Ruff on generated `*.pyi` files under the output directory. Requires `ruff`. |
+
+Both positional patterns are passed to `Path().glob()` relative to the current
+working directory, not `-o/--output-dir`. Use relative patterns and quote them
+so the shell does not expand them into multiple arguments. `-f` invokes Ruff in
+isolated mode with `check --fix` and `format`, target Python 3.13, and the
+configured line length.
+
+## Examples
+
+Run these from the repository root after installing the package (or with
+`PYTHONPATH=src`).
+
+Extract the bundled `TestLib` fixture, whose DLL and XML docs live in `test/`:
+
+```bash
+python -m stubgen -o output extract --path test TestLib
+```
+
+Extract with multiple threads, skip failing assemblies, and write JSON files to
+`output/`:
+
+```bash
+python -m stubgen -t 4 -o output extract --skip-failed --path ./assemblies MyLibrary
+```
+
+Build stubs from the generated JSON files into `build/stubs`, formatting the
+result:
+
+```bash
+python -m stubgen -o build/stubs build -f "output/*_skeleton.json" "output/*_doc.json"
+```
+
+Build from the checked-in sample JSON files:
+
+```bash
+python -m stubgen -o build/stubs build "src/stubs/*_skeleton.json" "src/stubs/*_doc.json"
+```
+
+## Tests and quality checks
+
+The test suite includes Python.NET tests using `test/TestLib.dll` and
+`test/TestLib.xml`. On Linux, install a .NET runtime and set
+`PYTHONNET_RUNTIME=coreclr`; on Windows CI uses `netfx`.
+
+```bash
+python -m pip install ".[tests]"
+python -m pytest -q
+python -m pytest -q --cov=stubgen --cov-branch --cov-report=term-missing --cov-fail-under=90
+python -m ruff check src/stubgen test
+python -m ruff format --check src/stubgen test
+python -m mypy
+python -m bandit -q -c pyproject.toml -r src/stubgen
+python -m compileall -q src/stubgen
+```
+
+`tox.ini` also defines coverage environments (`clean`, `py313`, `report`) with
+Ruff available in the test environment.
+
+GitHub Actions verifies the project on every push and pull request:
+
+- `CI` (`ci.yml`): Ruff lint/format, mypy, and Bandit; tests on Windows and
+  Ubuntu with Python 3.13 and a 90% branch-coverage threshold; and a source
+  distribution/wheel build check.
+- `CodeQL` (`codeql.yml`): Python code scanning.
+- `Scorecard supply-chain security` (`scorecard.yml`): OpenSSF Scorecard
+  analysis.
+- Dependabot checks GitHub Actions and Python dependency updates weekly.
+
+All workflow actions are pinned to full commit SHAs.
+
+## License
+
+MIT — see [LICENSE](LICENSE).
