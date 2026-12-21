@@ -216,7 +216,7 @@ def test_list[T](cls: type[T], expected: Iterable[T]) -> None:
     """Test for pyPIAF.to_c_list."""
     obj: List[T] = to_c_list(cls, expected)
 
-    assert isinstance(obj, List)
+    assert isinstance(obj, List[cls])
 
     actual: Sequence[T] = from_c_list(obj)
     assert expected == actual
@@ -234,7 +234,7 @@ def test_dict[K, V](key_cls: type[K], value_cls: type[V], expected: Mapping[K, V
     """Test for pyPIAF.to_c_dict."""
     obj: Dictionary[K, V] = to_c_dict(key_cls, value_cls, expected)
 
-    assert isinstance(obj, Dictionary)
+    assert isinstance(obj, Dictionary[key_cls, value_cls])
 
     actual: dict[K, V] = from_c_dict(obj)
     assert expected == actual

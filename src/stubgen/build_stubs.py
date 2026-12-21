@@ -43,6 +43,7 @@ if TYPE_CHECKING:  # pragma: no cover
     from logging import Logger
 
     from stubgen.command import CommandResult
+    from stubgen.model import CMember
 
 logger: Logger = get_logger(__name__)
 
@@ -157,7 +158,28 @@ class Builder:
             generic_params = f"[{', '.join(gt.name for gt in generic_types)}]"
         return generic_params
 
-    def build_field(self, obj: CField, indent: int = 0) -> Sequence[str]:
+    @staticmethod
+    def _type_doc_path(obj: CTypeDefinition, parent_path: str | None = None) -> str:
+        """Get the DocTree path of a type, using the built parent path for nested types."""
+        if parent_path is not None:
+            return f"{parent_path}.{obj.unique_name}"
+        return obj.doc_path
+
+    def _member_doc_node(self, obj: CMember, owner_path: str | None = None) -> DocNode:
+        """Find documentation for a member in its declaring type or the type being built."""
+        if owner_path is not None:
+            doc_node: DocNode | None = self.doc_tree.find(f"{owner_path}.{obj.unique_name}")
+            if doc_node is not None:
+                return doc_node
+        doc_node = self.doc_tree.find(obj.doc_path)
+        return doc_node if doc_node is not None else DocNode(obj.unique_name)
+
+    def build_field(
+        self,
+        obj: CField,
+        indent: int = 0,
+        owner_path: str | None = None,
+    ) -> Sequence[str]:
         """Build a list of strings to represent a CField."""
         logger.debug("Building field: %s", obj.unique_name)
 
@@ -173,17 +195,21 @@ class Builder:
 
         lines: list[str] = [f"{'    ' * indent}{obj.name}: {type_str}"]
 
-        doc_node: DocNode | None = self.doc_tree[obj.unique_name]
-        assert doc_node is not None
+        doc_node: DocNode = self._member_doc_node(obj, owner_path)
         lines.extend(doc_node.doc_string(line_length=self.line_length, indent=indent))
 
         return lines
 
-    def build_fields(self, obj: CClass, indent: int = 0) -> Sequence[str]:
+    def build_fields(
+        self,
+        obj: CClass,
+        indent: int = 0,
+        owner_path: str | None = None,
+    ) -> Sequence[str]:
         """Build the fields for a CClass."""
         lines: list[str] = []
         for _obj in obj.fields.values():
-            lines.extend(self.build_field(_obj, indent=indent))
+            lines.extend(self.build_field(_obj, indent=indent, owner_path=owner_path))
         return lines
 
     def build_constructor(
@@ -191,6 +217,7 @@ class Builder:
         obj: CConstructor,
         overload: bool,
         indent: int = 0,
+        owner_path: str | None = None,
     ) -> Sequence[str]:
         """Build a list of strings to represent a CConstructor."""
         logger.debug("Building constructor: %s", obj.unique_name)
@@ -214,21 +241,37 @@ class Builder:
             f"{'    ' * indent}def __init__{generic_params}({', '.join(parameters)}) -> None:",
         )
 
-        doc_node: DocNode | None = self.doc_tree[obj.unique_name]
-        assert doc_node is not None
+        doc_node: DocNode = self._member_doc_node(obj, owner_path)
         lines.extend(doc_node.doc_string(line_length=self.line_length, indent=indent + 1))
 
         return lines
 
-    def build_constructors(self, obj: CClass, indent: int = 0) -> Sequence[str]:
+    def build_constructors(
+        self,
+        obj: CClass,
+        indent: int = 0,
+        owner_path: str | None = None,
+    ) -> Sequence[str]:
         """Build the constructors for a CClass."""
         lines: list[str] = []
         overload_c: bool = len(obj.constructors) > 1
         for _obj in obj.constructors.values():
-            lines.extend(self.build_constructor(_obj, overload=overload_c, indent=indent))
+            lines.extend(
+                self.build_constructor(
+                    _obj,
+                    overload=overload_c,
+                    indent=indent,
+                    owner_path=owner_path,
+                ),
+            )
         return lines
 
-    def build_property(self, obj: CProperty, indent: int = 0) -> Sequence[str]:
+    def build_property(
+        self,
+        obj: CProperty,
+        indent: int = 0,
+        owner_path: str | None = None,
+    ) -> Sequence[str]:
         """Build a list of strings to represent a CProperty."""
         logger.debug("Building property: %s", obj.unique_name)
 
@@ -245,8 +288,7 @@ class Builder:
         property_type: str = self.build_type(obj.type, convert=True)
         lines.append(f"{indent_str}def {obj.name}({self_cls}) -> {property_type}:")
 
-        doc_node: DocNode | None = self.doc_tree[obj.unique_name]
-        assert doc_node is not None
+        doc_node: DocNode = self._member_doc_node(obj, owner_path)
         lines.extend(doc_node.doc_string(line_length=self.line_length, indent=indent + 1))
 
         if obj.setter:
@@ -261,14 +303,25 @@ class Builder:
 
         return lines
 
-    def build_properties(self, obj: CClass, indent: int = 0) -> Sequence[str]:
+    def build_properties(
+        self,
+        obj: CClass,
+        indent: int = 0,
+        owner_path: str | None = None,
+    ) -> Sequence[str]:
         """Build the properties for a CClass."""
         lines: list[str] = []
         for _obj in obj.properties.values():
-            lines.extend(self.build_property(_obj, indent=indent))
+            lines.extend(self.build_property(_obj, indent=indent, owner_path=owner_path))
         return lines
 
-    def build_method(self, obj: CMethod, overload: bool, indent: int = 0) -> Sequence[str]:
+    def build_method(
+        self,
+        obj: CMethod,
+        overload: bool,
+        indent: int = 0,
+        owner_path: str | None = None,
+    ) -> Sequence[str]:
         """Build a list of strings to represent a CMethod."""
         logger.debug("Building method: %s", obj.unique_name)
 
@@ -306,22 +359,33 @@ class Builder:
             f"({', '.join(param_strs)}) -> {return_str}:",
         )
 
-        doc_node: DocNode | None = self.doc_tree[obj.unique_name]
-        assert doc_node is not None
+        doc_node: DocNode = self._member_doc_node(obj, owner_path)
         lines.extend(doc_node.doc_string(line_length=self.line_length, indent=indent + 1))
 
         return lines
 
-    def build_methods(self, obj: CClass, indent: int = 0) -> Sequence[str]:
+    def build_methods(
+        self,
+        obj: CClass,
+        indent: int = 0,
+        owner_path: str | None = None,
+    ) -> Sequence[str]:
         """Build the methods for a CClass."""
         lines: list[str] = []
         method_names: Sequence[str] = [m.name for m in obj.methods.values()]
         for _obj in obj.methods.values():
             overload_m: bool = len([m for m in method_names if m == _obj.name]) > 1
-            lines.extend(self.build_method(_obj, overload=overload_m, indent=indent))
+            lines.extend(
+                self.build_method(_obj, overload=overload_m, indent=indent, owner_path=owner_path),
+            )
         return lines
 
-    def build_event(self, obj: CEvent, indent: int = 0) -> Sequence[str]:
+    def build_event(
+        self,
+        obj: CEvent,
+        indent: int = 0,
+        owner_path: str | None = None,
+    ) -> Sequence[str]:
         """Build a list of strings to represent a CEvent."""
         logger.debug("Building event: %s", obj.unique_name)
 
@@ -334,38 +398,57 @@ class Builder:
             f"{indent_str}{obj.name}: EventType[{self.build_type(obj.type, convert=True)}] = ...",
         ]
 
-        doc_node: DocNode | None = self.doc_tree[obj.unique_name]
-        assert doc_node is not None
+        doc_node: DocNode = self._member_doc_node(obj, owner_path)
         lines.extend(doc_node.doc_string(line_length=self.line_length, indent=indent))
 
         return lines
 
-    def build_events(self, obj: CClass, indent: int = 0) -> Sequence[str]:
+    def build_events(
+        self,
+        obj: CClass,
+        indent: int = 0,
+        owner_path: str | None = None,
+    ) -> Sequence[str]:
         """Build the events for a CClass."""
         lines: list[str] = []
         for _obj in obj.events.values():
-            lines.extend(self.build_event(_obj, indent=indent))
+            lines.extend(self.build_event(_obj, indent=indent, owner_path=owner_path))
         return lines
 
-    def build_nested_types(self, obj: CClass, indent: int = 0) -> Sequence[str]:
+    def build_nested_types(
+        self,
+        obj: CClass,
+        indent: int = 0,
+        parent_path: str | None = None,
+    ) -> Sequence[str]:
         """Build the nested types for a CClass."""
         lines: list[str] = []
         for _obj in obj.nested_types.values():
-            lines.extend(self.build_type_def(_obj, indent=indent))
+            lines.extend(self.build_type_def(_obj, indent=indent, parent_path=parent_path))
         return lines
 
-    def build_type_def(self, obj: CTypeDefinition, indent: int = 0) -> Sequence[str]:
+    def build_type_def(
+        self,
+        obj: CTypeDefinition,
+        indent: int = 0,
+        parent_path: str | None = None,
+    ) -> Sequence[str]:
         """Build a list of strings to represent a CTypeDefinition python stub."""
         match obj:
             case CClass():
-                return self.build_class(obj, indent=indent)
+                return self.build_class(obj, indent=indent, parent_path=parent_path)
             case CEnum():
-                return self.build_enum(obj, indent=indent)
+                return self.build_enum(obj, indent=indent, parent_path=parent_path)
             case CDelegate():
-                return self.build_delegate(obj, indent=indent)
+                return self.build_delegate(obj, indent=indent, parent_path=parent_path)
         raise NotImplementedError  # pragma: no cover
 
-    def build_class(self, obj: CClass, indent: int = 0) -> Sequence[str]:
+    def build_class(
+        self,
+        obj: CClass,
+        indent: int = 0,
+        parent_path: str | None = None,
+    ) -> Sequence[str]:
         """Build a list of strings to represent a CClass python stub."""
         logger.debug("Building class: %s", obj.unique_name)
 
@@ -400,20 +483,26 @@ class Builder:
             f"{'    ' * indent}class {obj.name}{generic_arg_str}{parent_str}:",
         ]
 
-        doc_node: DocNode | None = self.doc_tree[obj.unique_name]
+        type_path: str = self._type_doc_path(obj, parent_path)
+        doc_node: DocNode | None = self.doc_tree[type_path]
         assert doc_node is not None
         lines.extend(doc_node.doc_string(line_length=self.line_length, indent=indent + 1))
 
-        lines.extend(self.build_fields(obj, indent=indent + 1))
-        lines.extend(self.build_constructors(obj, indent=indent + 1))
-        lines.extend(self.build_properties(obj, indent=indent + 1))
-        lines.extend(self.build_methods(obj, indent=indent + 1))
-        lines.extend(self.build_events(obj, indent=indent + 1))
-        lines.extend(self.build_nested_types(obj, indent=indent + 1))
+        lines.extend(self.build_fields(obj, indent=indent + 1, owner_path=type_path))
+        lines.extend(self.build_constructors(obj, indent=indent + 1, owner_path=type_path))
+        lines.extend(self.build_properties(obj, indent=indent + 1, owner_path=type_path))
+        lines.extend(self.build_methods(obj, indent=indent + 1, owner_path=type_path))
+        lines.extend(self.build_events(obj, indent=indent + 1, owner_path=type_path))
+        lines.extend(self.build_nested_types(obj, indent=indent + 1, parent_path=type_path))
 
         return lines
 
-    def build_enum(self, obj: CEnum, indent: int = 0) -> Sequence[str]:
+    def build_enum(
+        self,
+        obj: CEnum,
+        indent: int = 0,
+        parent_path: str | None = None,
+    ) -> Sequence[str]:
         """Build a list of strings to represent a CEnum python stub."""
         logger.debug("Building enum: %s", obj.unique_name)
 
@@ -431,20 +520,26 @@ class Builder:
             f"{'    ' * indent}class {obj.name}(Enum):",
         ]
 
-        doc_node: DocNode | None = self.doc_tree[obj.unique_name]
+        type_path: str = self._type_doc_path(obj, parent_path)
+        doc_node: DocNode | None = self.doc_tree[type_path]
         assert doc_node is not None
         lines.extend(doc_node.doc_string(line_length=self.line_length, indent=indent + 1))
 
         for field_obj in obj.fields:
             lines.append(f"{'    ' * (indent + 1)}{field_obj}: {obj.qualified_name} = ...")
 
-            doc_node: DocNode | None = self.doc_tree[f"{obj.namespace}.{obj.name}.{field_obj}"]
+            doc_node: DocNode | None = self.doc_tree[f"{type_path}.{field_obj}"]
             assert doc_node is not None
             lines.extend(doc_node.doc_string(line_length=self.line_length, indent=indent + 1))
 
         return lines
 
-    def build_delegate(self, obj: CDelegate, indent: int = 0) -> Sequence[str]:
+    def build_delegate(
+        self,
+        obj: CDelegate,
+        indent: int = 0,
+        parent_path: str | None = None,
+    ) -> Sequence[str]:
         """Build a list of strings to represent a CDelegate python stub."""
         logger.debug("Building delegate: %s", obj.unique_name)
 
@@ -460,11 +555,14 @@ class Builder:
         return_str: str = self.build_type(obj.return_type, convert=True)
 
         lines: list[str] = [
-            f"{'    ' * indent}type {obj.name}{generic_params} = "
-            f"Callable[[{', '.join(parameters)}], {return_str}]",
+            (
+                f"{'    ' * indent}type {obj.name}{generic_params} = "
+                f"Callable[[{', '.join(parameters)}], {return_str}]"
+            ),
         ]
 
-        doc_node: DocNode | None = self.doc_tree[obj.unique_name]
+        type_path: str = self._type_doc_path(obj, parent_path)
+        doc_node: DocNode | None = self.doc_tree[type_path]
         assert doc_node is not None
         lines.extend(doc_node.doc_string(line_length=self.line_length, indent=indent))
 
@@ -486,7 +584,13 @@ class Builder:
             namespace_name: str = ".".join(split[:-1])
             if namespace == namespace_name:
                 continue
-            lines.append(f"from {namespace_name.replace(namespace, '')} import {split[-1]}")
+            prefix: str = f"{namespace}."
+            target: str = (
+                "." + namespace_name[len(prefix) :]
+                if namespace_name.startswith(prefix)
+                else namespace_name
+            )
+            lines.append(f"from {target} import {split[-1]}")
 
         if import_event_type:
             lines.append("class EventType[T]:")

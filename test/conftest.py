@@ -3,10 +3,7 @@
 from __future__ import annotations
 
 import functools
-from pathlib import Path
 from typing import TYPE_CHECKING
-
-import pytest
 
 from stubgen.model import CType
 
@@ -28,14 +25,6 @@ def make_params[T](o: ParamSequence[T]) -> Mapping[str, ...]:
         "argvalues": [payload for _, payload in o],
         "ids": [identifier for identifier, _ in o],
     }
-
-
-@pytest.fixture
-def output_dir() -> Path:
-    """Output directory fixture."""
-    output_dir: Path = Path("output")
-    output_dir.mkdir(parents=True, exist_ok=True)
-    return output_dir
 
 
 @functools.cache

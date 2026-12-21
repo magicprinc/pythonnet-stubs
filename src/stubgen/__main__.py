@@ -32,14 +32,23 @@ COMMAND_ARGUMENTS: Sequence[type[CommandArguments]] = [
 ]
 
 
-def _setup_parser() -> ArgumentParser:
+def _version() -> str:
+    """Return the installed package version, or a source-checkout fallback."""
+    from importlib.metadata import PackageNotFoundError
     from importlib.metadata import version
 
+    try:
+        return version("stubgen")
+    except PackageNotFoundError:
+        return "0.0.0+source"
+
+
+def _setup_parser() -> ArgumentParser:
     import stubgen
 
     parser: ArgumentParser = ArgumentParser(prog=stubgen.__name__, description=stubgen.__doc__)
 
-    parser.add_argument("-v", "--version", action="version", version=version("stubgen"))
+    parser.add_argument("-v", "--version", action="version", version=_version())
     parser.add_argument("--verbose", action="store_true", help="set log level to DEBUG")
 
     parser.add_argument(

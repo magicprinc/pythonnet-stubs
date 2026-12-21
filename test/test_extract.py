@@ -2114,12 +2114,12 @@ class TestExtractDelegate(_Base):
 class TestExtractAssembly:
     """Tests for extract_assemblies()."""
 
-    def test_test_lib(self, output_dir: Path) -> None:
+    def test_test_lib(self, tmp_path: Path) -> None:
         """Test for extract_assemblies() with TestLib."""
-        extract_assemblies([TEST_LIB], output_dir=output_dir, threads=0)
+        extract_assemblies([TEST_LIB], output_dir=tmp_path, threads=0)
 
-        skeleton_file: Path = output_dir / TL_SKELETON
-        doc_file: Path = output_dir / TL_DOC
+        skeleton_file: Path = tmp_path / TL_SKELETON
+        doc_file: Path = tmp_path / TL_DOC
 
         assert skeleton_file.exists()
         assert doc_file.exists()

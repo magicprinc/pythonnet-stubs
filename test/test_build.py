@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import replace
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
@@ -30,10 +31,15 @@ from stubgen.model import CType
 
 if TYPE_CHECKING:  # pragma: no cover
     from collections.abc import Sequence
-    from pathlib import Path
 
 
 LINE_LENGTH: int = 100
+
+CLASS_INSPECTIONS: str = (
+    "PyMethodOverriding,PyPep8Naming,PyRedeclaration,PyTypeHints,"
+    "PyUnresolvedReferences,PyOverloads,PyClassVar,DuplicatedCode,SpellCheckingInspection"
+)
+ENUM_INSPECTIONS: str = "PyPep8Naming,PyRedeclaration,DuplicatedCode,SpellCheckingInspection"
 
 
 @pytest.fixture
@@ -650,6 +656,7 @@ class TestBuildClass:
         obj: CClass = CClass(name="Name", namespace="Namespace")
 
         expected: Sequence[str] = [
+            f"# noinspection {CLASS_INSPECTIONS}",
             "class Name:",
             '    """"""',
         ]
@@ -662,6 +669,7 @@ class TestBuildClass:
         obj: CClass = CClass(name="Name", namespace="Namespace", abstract=True)
 
         expected: Sequence[str] = [
+            f"# noinspection {CLASS_INSPECTIONS}",
             "class Name(ABC):",
             '    """"""',
         ]
@@ -679,6 +687,7 @@ class TestBuildClass:
         )
 
         expected: Sequence[str] = [
+            f"# noinspection {CLASS_INSPECTIONS}",
             "class Name[A, B]:",
             '    """"""',
         ]
@@ -695,6 +704,7 @@ class TestBuildClass:
         )
 
         expected: Sequence[str] = [
+            f"# noinspection {CLASS_INSPECTIONS}",
             "class Name(Super):",
             '    """"""',
         ]
@@ -715,6 +725,7 @@ class TestBuildClass:
         )
 
         expected: Sequence[str] = [
+            f"# noinspection {CLASS_INSPECTIONS}",
             "class Name(InterfaceA, InterfaceB):",
             '    """"""',
         ]
@@ -743,6 +754,7 @@ class TestBuildClass:
         )
 
         expected: Sequence[str] = [
+            f"# noinspection {CLASS_INSPECTIONS}",
             "class Name:",
             '    """"""',
             "    FieldA: Final[Type]",
@@ -768,6 +780,7 @@ class TestBuildClass:
         )
 
         expected: Sequence[str] = [
+            f"# noinspection {CLASS_INSPECTIONS}",
             "class Name:",
             '    """"""',
             "    def __init__(self) -> None:",
@@ -797,6 +810,7 @@ class TestBuildClass:
         )
 
         expected: Sequence[str] = [
+            f"# noinspection {CLASS_INSPECTIONS}",
             "class Name:",
             '    """"""',
             "    @overload",
@@ -831,6 +845,7 @@ class TestBuildClass:
         )
 
         expected: Sequence[str] = [
+            f"# noinspection {CLASS_INSPECTIONS}",
             "class Name:",
             '    """"""',
             "    @property",
@@ -873,6 +888,7 @@ class TestBuildClass:
         )
 
         expected: Sequence[str] = [
+            f"# noinspection {CLASS_INSPECTIONS}",
             "class Name:",
             '    """"""',
             "    def MethodA(self, param0: Type, param1: Type) -> Type:",
@@ -912,6 +928,7 @@ class TestBuildClass:
         )
 
         expected: Sequence[str] = [
+            f"# noinspection {CLASS_INSPECTIONS}",
             "class Name:",
             '    """"""',
             "    @overload",
@@ -946,6 +963,7 @@ class TestBuildClass:
         )
 
         expected: Sequence[str] = [
+            f"# noinspection {CLASS_INSPECTIONS}",
             "class Name:",
             '    """"""',
             "    EventA: EventType[Type] = ...",
@@ -994,12 +1012,16 @@ class TestBuildClass:
         )
 
         expected: Sequence[str] = [
+            f"# noinspection {CLASS_INSPECTIONS}",
             "class Name:",
             '    """"""',
+            f"    # noinspection {CLASS_INSPECTIONS}",
             "    class NestedClass:",
             '        """"""',
+            f"    # noinspection {CLASS_INSPECTIONS}",
             "    class INestedInterface:",
             '        """"""',
+            f"    # noinspection {ENUM_INSPECTIONS}",
             "    class NestedEnum(Enum):",
             '        """"""',
             "    type NestedDelegate = Callable[[], Type]",
@@ -1023,6 +1045,7 @@ class TestBuildInterface:
         obj: CClass = CClass(name="Name", namespace="Namespace")
 
         expected: Sequence[str] = [
+            f"# noinspection {CLASS_INSPECTIONS}",
             "class Name:",
             '    """"""',
         ]
@@ -1039,6 +1062,7 @@ class TestBuildInterface:
         )
 
         expected: Sequence[str] = [
+            f"# noinspection {CLASS_INSPECTIONS}",
             "class Name[A, B]:",
             '    """"""',
         ]
@@ -1058,6 +1082,7 @@ class TestBuildInterface:
         )
 
         expected: Sequence[str] = [
+            f"# noinspection {CLASS_INSPECTIONS}",
             "class Name(InterfaceA, InterfaceB):",
             '    """"""',
         ]
@@ -1086,6 +1111,7 @@ class TestBuildInterface:
         )
 
         expected: Sequence[str] = [
+            f"# noinspection {CLASS_INSPECTIONS}",
             "class Name:",
             '    """"""',
             "    FieldA: Final[Type]",
@@ -1118,6 +1144,7 @@ class TestBuildInterface:
         )
 
         expected: Sequence[str] = [
+            f"# noinspection {CLASS_INSPECTIONS}",
             "class Name:",
             '    """"""',
             "    @property",
@@ -1160,6 +1187,7 @@ class TestBuildInterface:
         )
 
         expected: Sequence[str] = [
+            f"# noinspection {CLASS_INSPECTIONS}",
             "class Name:",
             '    """"""',
             "    def MethodA(self, param0: Type, param1: Type) -> Type:",
@@ -1199,6 +1227,7 @@ class TestBuildInterface:
         )
 
         expected: Sequence[str] = [
+            f"# noinspection {CLASS_INSPECTIONS}",
             "class Name:",
             '    """"""',
             "    @overload",
@@ -1233,6 +1262,7 @@ class TestBuildInterface:
         )
 
         expected: Sequence[str] = [
+            f"# noinspection {CLASS_INSPECTIONS}",
             "class Name:",
             '    """"""',
             "    EventA: EventType[Type] = ...",
@@ -1286,14 +1316,19 @@ class TestBuildInterface:
         )
 
         expected: Sequence[str] = [
+            f"# noinspection {CLASS_INSPECTIONS}",
             "class Name:",
             '    """"""',
+            f"    # noinspection {CLASS_INSPECTIONS}",
             "    class NestedClass:",
             '        """"""',
+            f"    # noinspection {CLASS_INSPECTIONS}",
             "    class NestedStruct:",
             '        """"""',
+            f"    # noinspection {CLASS_INSPECTIONS}",
             "    class INestedInterface:",
             '        """"""',
+            f"    # noinspection {ENUM_INSPECTIONS}",
             "    class NestedEnum(Enum):",
             '        """"""',
             "    type NestedDelegate = Callable[[], Type]",
@@ -1317,6 +1352,7 @@ class TestBuildEnum:
         obj: CEnum = CEnum(name="Name", namespace="Namespace")
 
         expected: Sequence[str] = [
+            f"# noinspection {ENUM_INSPECTIONS}",
             "class Name(Enum):",
             '    """"""',
         ]
@@ -1334,6 +1370,7 @@ class TestBuildEnum:
         )
 
         expected: Sequence[str] = [
+            f"# noinspection {ENUM_INSPECTIONS}",
             "class Enum(Enum):",
             '    """"""',
             "    FieldA: Enum = ...",
@@ -1454,8 +1491,8 @@ class TestBuildImportSet:
         builder.import_type(CType(name="TypeD", namespace="Namespace.Namespace"))
 
         expected: Sequence[str] = [
-            "from Namespace.Namespace import TypeC",
-            "from Namespace.Namespace import TypeD",
+            "from .Namespace import TypeC",
+            "from .Namespace import TypeD",
         ]
         actual: Sequence[str] = builder.build_import_set("Namespace")
 
@@ -1518,12 +1555,15 @@ class TestBuildNamespace:
             "",
             "from System import Enum",
             "from collections.abc import Callable",
+            f"# noinspection {CLASS_INSPECTIONS}",
             "class Class:",
             '    """"""',
             "type Delegate = Callable[[], None]",
             '""""""',
+            f"# noinspection {ENUM_INSPECTIONS}",
             "class Enum(Enum):",
             '    """"""',
+            f"# noinspection {CLASS_INSPECTIONS}",
             "class IInterface:",
             '    """"""',
         ]
@@ -1585,23 +1625,33 @@ class TestBuildStubs:
 
             assert stub_file.exists()
 
-    def test_test_lib(self, builder: Builder, output_dir: Path) -> None:
+    def test_test_lib(self, builder: Builder, tmp_path: Path) -> None:
         """Test for build_stubs() with TestLib."""
-        skeleton_file: Path = output_dir / TL_SKELETON
+        skeleton_file: Path = Path(__file__).parent / TL_SKELETON
         skeleton: CAssembly = CAssembly.from_json(json.loads(skeleton_file.read_text()))
-        build_stubs(builder, list(skeleton.namespaces.values()), output_dir, threads=1)
+        build_stubs(builder, list(skeleton.namespaces.values()), tmp_path, threads=1)
 
 
 class TestFormatStubs:
     """Tests for format_stubs()."""
 
-    def test_basic(self, args: BuildArguments) -> None:
+    def test_basic(self, args: BuildArguments, tmp_path: Path) -> None:
         """Test for format_stubs()."""
-        format_stubs(args)
+        stub_file: Path = tmp_path / "__init__.pyi"
+        stub_file.write_text("x=1\n")
 
-    def test_multi_threaded(self, args: BuildArguments) -> None:
+        format_stubs(replace(args, output_dir=tmp_path))
+
+        assert stub_file.read_text() == "x = 1\n"
+
+    def test_multi_threaded(self, args: BuildArguments, tmp_path: Path) -> None:
         """Test for format_stubs()."""
-        format_stubs(replace(args, threads=4))
+        stub_file: Path = tmp_path / "__init__.pyi"
+        stub_file.write_text("x=1\n")
+
+        format_stubs(replace(args, output_dir=tmp_path, threads=4))
+
+        assert stub_file.read_text() == "x = 1\n"
 
 
 class TestCommandBuild:

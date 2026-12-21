@@ -30,9 +30,14 @@ if TYPE_CHECKING:  # pragma: no cover
 
     from stubgen.util import CompareResults
 
-    type JsonType = None | int | float | str | Sequence | Mapping
+    type JsonType = int | float | str | Sequence | Mapping | None
 
 logger: Logger = get_logger(__name__)
+
+
+def _escape_docstring(text: str) -> str:
+    """Escape characters that would break a triple-quoted docstring."""
+    return text.replace("\\", "\\\\").replace('"', '\\"')
 
 
 @dataclass(frozen=True)
@@ -48,6 +53,10 @@ class DocTree:
         :return: The DocNode node, if it exists.
         """
         return self._get_node(self.children, self._split_node_string(node))
+
+    def find(self, node: str, /) -> DocNode | None:
+        """Get a descendant node of this tree, or None if it does not exist."""
+        return self._find_node(self.children, self._split_node_string(node))
 
     def to_json(self) -> JsonType:
         """Convert this DocTree into a JSON compatible object."""
@@ -73,19 +82,26 @@ class DocTree:
         return cls(children=sorted(children.values(), key=lambda c: c.name))
 
     @staticmethod
-    def _get_node(children: Sequence[DocNode], nodes: Sequence[str]) -> DocNode | None:
+    def _find_node(children: Sequence[DocNode], nodes: Sequence[str]) -> DocNode | None:
         nodes_len: int = len(nodes)
         if nodes_len == 0:
             return None
-        node: str = nodes[0]
         child: DocNode
         for child in children:
-            if child.name == node:
-                return child if nodes_len == 1 else DocTree._get_node(child.children, nodes[1:])
-        return DocNode(nodes[-1])
+            if child.name == nodes[0]:
+                return child if nodes_len == 1 else DocTree._find_node(child.children, nodes[1:])
+        return None
 
     @staticmethod
-    def _split_node_string(string: str) -> Sequence[str]:
+    def _get_node(children: Sequence[DocNode], nodes: Sequence[str]) -> DocNode | None:
+        if len(nodes) == 0:
+            return None
+        node: DocNode | None = DocTree._find_node(children, nodes)
+        return node if node is not None else DocNode(nodes[-1])
+
+    @staticmethod
+    def split_path(string: str) -> Sequence[str]:
+        """Split a fully qualified DocTree path into node names."""
         result: list[str] = []
         i: int
         s: str
@@ -103,6 +119,10 @@ class DocTree:
         if start != len(string):
             result.append(string[start:])
         return result
+
+    @staticmethod
+    def _split_node_string(string: str) -> Sequence[str]:
+        return DocTree.split_path(string)
 
 
 @dataclass(frozen=True)
@@ -123,15 +143,19 @@ class DocNode:
 
         params: list[str] = []
         if self.parameter_docs is not None:
-            params = [f":param {k}: {v}" for k, v in self.parameter_docs.items()]
+            params = [f":param {k}: {_escape_docstring(v)}" for k, v in self.parameter_docs.items()]
         exceptions: list[str] = []
         if self.exception_docs is not None:
-            exceptions = [f":except {k}: {v}" for k, v in self.exception_docs.items()]
+            exceptions = [
+                f":except {_escape_docstring(k)}: {_escape_docstring(v)}"
+                for k, v in self.exception_docs.items()
+            ]
 
+        doc: str = _escape_docstring(self.doc)
         simple_doc: bool = len(params) == 0 and self.return_doc is None and len(exceptions) == 0
 
         if simple_doc and "\n" not in self.doc:
-            line: str = f'{indent_str}"""{self.doc}"""'
+            line: str = f'{indent_str}"""{doc}"""'
             if len(line) > line_length:
                 line += "   # noqa: E501"
             return [line]
@@ -143,7 +167,7 @@ class DocNode:
             subsequent_indent=indent_str,
         )
         paragraph: str
-        for paragraph in f'"""{self.doc.replace("\n", "\n\n")}'.splitlines():
+        for paragraph in f'"""{doc.replace("\n", "\n\n")}'.splitlines():
             if paragraph == "":
                 result.append("")
             else:
@@ -163,7 +187,9 @@ class DocNode:
                 result.extend(extra_wrapper.wrap(param))
 
             if self.return_doc is not None:
-                result.extend(extra_wrapper.wrap(f":return: {self.return_doc}"))
+                result.extend(
+                    extra_wrapper.wrap(f":return: {_escape_docstring(self.return_doc)}"),
+                )
 
             exception: str
             for exception in exceptions:
@@ -371,6 +397,16 @@ class CType(CWrapper):
         return name
 
     @property
+    def doc_path(self) -> str:
+        """Get the fully qualified path of this type in a DocTree."""
+        name: str = self.name
+        if len(self.inner) > 0:
+            name = f"{name}[{', '.join(t.full_name for t in self.inner)}]"
+        if self.namespace is not None:
+            name = f"{self.namespace}.{name}"
+        return name
+
+    @property
     @override
     def unique_name(self) -> str:
         name: str = self.name
@@ -490,6 +526,11 @@ class CMember(CWrapper, DocNodeMixin, ABC):
     """C# Member wrapper."""
 
     declaring_type: CType
+
+    @property
+    def doc_path(self) -> str:
+        """Get the fully qualified path of this member in a DocTree."""
+        return f"{self.declaring_type.doc_path}.{self.unique_name}"
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -728,6 +769,12 @@ class CTypeDefinition(CWrapper, DocNodeMixin, MergeMixin, ABC):
             name = f"{name}[{generic}]"
         return name
 
+    @property
+    def doc_path(self) -> str:
+        """Get the fully qualified path of this type in a DocTree."""
+        prefix: str = self.parent.doc_path if self.parent is not None else (self.namespace or "")
+        return f"{prefix}.{self.unique_name}" if prefix else self.unique_name
+
     @classmethod
     @override
     def from_json(cls, json: JsonType) -> Self:
@@ -804,7 +851,12 @@ class CClass(CTypeDefinition):
         return DocNode(
             self.unique_name,
             children=[
-                *(m.doc_node() for m in members if m.declaring_type.name == self.name),
+                *(
+                    m.doc_node()
+                    for m in members
+                    if m.declaring_type.namespace == self.namespace
+                    and m.declaring_type.name == self.qualified_name
+                ),
                 *(c.doc_node() for c in self.nested_types.values()),
             ],
         )
@@ -839,36 +891,54 @@ class CClass(CTypeDefinition):
             return o1
 
         interfaces: Sequence[CType] = merge_sequence(obj1.interfaces, obj2.interfaces, first) or []
-        fields: Mapping[str, CField] = merge_mapping(
-            obj1.fields,
-            obj2.fields,
-            first,
-        ) or {}
-        constructors: Mapping[str, CConstructor] = merge_mapping(
-            obj1.constructors,
-            obj2.constructors,
-            first,
-        ) or {}
-        properties: Mapping[str, CProperty] = merge_mapping(
-            obj1.properties,
-            obj2.properties,
-            first,
-        ) or {}
-        methods: Mapping[str, CMethod] = merge_mapping(
-            obj1.methods,
-            obj2.methods,
-            first,
-        ) or {}
-        events: Mapping[str, CEvent] = merge_mapping(
-            obj1.events,
-            obj2.events,
-            first,
-        ) or {}
-        nested_types: Mapping[str, CTypeDefinition] = merge_mapping(
-            obj1.nested_types,
-            obj2.nested_types,
-            CTypeDefinition.merge,
-        ) or {}
+        fields: Mapping[str, CField] = (
+            merge_mapping(
+                obj1.fields,
+                obj2.fields,
+                first,
+            )
+            or {}
+        )
+        constructors: Mapping[str, CConstructor] = (
+            merge_mapping(
+                obj1.constructors,
+                obj2.constructors,
+                first,
+            )
+            or {}
+        )
+        properties: Mapping[str, CProperty] = (
+            merge_mapping(
+                obj1.properties,
+                obj2.properties,
+                first,
+            )
+            or {}
+        )
+        methods: Mapping[str, CMethod] = (
+            merge_mapping(
+                obj1.methods,
+                obj2.methods,
+                first,
+            )
+            or {}
+        )
+        events: Mapping[str, CEvent] = (
+            merge_mapping(
+                obj1.events,
+                obj2.events,
+                first,
+            )
+            or {}
+        )
+        nested_types: Mapping[str, CTypeDefinition] = (
+            merge_mapping(
+                obj1.nested_types,
+                obj2.nested_types,
+                CTypeDefinition.merge,
+            )
+            or {}
+        )
 
         return cls(
             name=obj1.name,
@@ -1034,11 +1104,14 @@ class CNamespace(CWrapper, DocNodeMixin, MergeMixin):
     @override
     def merge(cls, obj1: Self, obj2: Self) -> Self:  # ty:ignore[invalid-method-override]
         logger.debug("Merging CNamespaces %r and %r", obj1.name, obj2.name)
-        mapping: Mapping[str, CTypeDefinition] = merge_mapping(
-            obj1.types,
-            obj2.types,
-            CTypeDefinition.merge,
-        ) or {}
+        mapping: Mapping[str, CTypeDefinition] = (
+            merge_mapping(
+                obj1.types,
+                obj2.types,
+                CTypeDefinition.merge,
+            )
+            or {}
+        )
 
         return cls(
             name=obj1.name,

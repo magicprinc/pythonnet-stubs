@@ -3,16 +3,19 @@
 from __future__ import annotations
 
 import json
+import re
 import sys
 from argparse import ZERO_OR_MORE
 from collections import defaultdict
 from concurrent.futures import Executor
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
+from dataclasses import field
 from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 from typing import override
+from xml.etree import ElementTree as ET
 
 import clr
 from System import Delegate
@@ -37,6 +40,8 @@ from stubgen.model import CParameter
 from stubgen.model import CProperty
 from stubgen.model import CType
 from stubgen.model import CTypeDefinition
+from stubgen.model import DocNode
+from stubgen.model import DocTree
 from stubgen.util import _is_valid_python_name
 from stubgen.util import make_python_name
 
@@ -51,6 +56,7 @@ if TYPE_CHECKING:  # pragma: no cover
     from collections.abc import Sequence
     from logging import Logger
 
+    from System import Type as ClrType
     from System.Reflection import Assembly
     from System.Reflection import ConstructorInfo
     from System.Reflection import EventInfo
@@ -414,53 +420,519 @@ def extract_delegate(info: TypeInfo) -> CDelegate:
     )
 
 
+def _is_valid_type(type_info: TypeInfo) -> bool:
+    if type_info.Namespace is None or type_info.IsNested:
+        return False
+    if "." in type_info.Namespace:
+        return all(map(_is_valid_python_name, type_info.Namespace.split(".")))
+    return _is_valid_python_name(type_info.Namespace)
+
+
+@dataclass(frozen=True)
+class DocContent:
+    """Documentation parsed from one compiler XML documentation member."""
+
+    doc: str = ""
+    parameters: Mapping[str, str] = field(default_factory=dict)
+    returns: str | None = None
+    exceptions: Mapping[str, str] = field(default_factory=dict)
+
+
+def _xml_tag(element: ET.Element) -> str:
+    return element.tag.rsplit("}", 1)[-1]
+
+
+def _simplify_cref(cref: str) -> str:
+    """Convert an XML documentation cref into a short readable name."""
+    name: str = cref.split(":", 1)[1] if ":" in cref else cref
+    name = name.split("(", 1)[0]
+    name = re.sub(r"\{.*\}", "", name)
+    name = re.split(r"[.#]", name)[-1]
+    return re.sub(r"`+\d+", "", name)
+
+
+def _render_xml_text(element: ET.Element) -> str:
+    """Render inline XML documentation elements as plain text."""
+    parts: list[str] = [] if element.text is None else [element.text]
+    for child in element:
+        tag: str = _xml_tag(child)
+        if tag in {"see", "seealso"}:
+            inner: str = _render_xml_text(child).strip()
+            if inner:
+                parts.append(inner)
+            elif cref := child.attrib.get("cref"):
+                parts.append(_simplify_cref(cref))
+            elif langword := child.attrib.get("langword"):
+                parts.append(langword)
+            elif href := child.attrib.get("href"):
+                parts.append(href)
+        elif tag in {"paramref", "typeparamref"}:
+            parts.append(child.attrib.get("name", ""))
+        elif tag in {"para", "br"}:
+            parts.append(f"\n{_render_xml_text(child)}\n")
+        else:
+            parts.append(_render_xml_text(child))
+        if child.tail is not None:
+            parts.append(child.tail)
+    return "".join(parts)
+
+
+def _clean_xml_text(element: ET.Element | None) -> str:
+    """Normalize rendered XML documentation text while preserving paragraphs."""
+    if element is None:
+        return ""
+    raw: str = _render_xml_text(element)
+    lines: list[str] = [re.sub(r"\s+", " ", line).strip() for line in raw.splitlines()]
+    return "\n".join(line for line in lines if line)
+
+
+def parse_xml_docs(xml_path: Path) -> Mapping[str, DocContent]:
+    """Parse compiler XML documentation into DocContent keyed by XML member id."""
+    root: ET.Element = ET.parse(xml_path).getroot()
+    members: ET.Element | None = root.find("members")
+    if members is None:
+        return {}
+
+    docs: dict[str, DocContent] = {}
+    for member in members:
+        name: str | None = member.attrib.get("name")
+        if name is None:
+            continue
+
+        summary: str = _clean_xml_text(member.find("summary")) or _clean_xml_text(
+            member.find("value"),
+        )
+        remarks: str = _clean_xml_text(member.find("remarks"))
+        if summary and remarks:
+            summary = f"{summary}\n{remarks}"
+        elif remarks:
+            summary = remarks
+
+        returns_element: ET.Element | None = member.find("returns")
+        if returns_element is None:
+            returns_element = member.find("return")
+
+        exceptions: dict[str, str] = {}
+        for exception in member.findall("exception"):
+            key: str = _simplify_cref(exception.attrib.get("cref", "")) or "Exception"
+            text: str = _clean_xml_text(exception)
+            if key in exceptions and exceptions[key] and text:
+                exceptions[key] = f"{exceptions[key]}\n{text}"
+            elif key not in exceptions or text:
+                exceptions[key] = text
+
+        docs[name] = DocContent(
+            doc=summary,
+            parameters={
+                param.attrib["name"]: _clean_xml_text(param)
+                for param in member.findall("param")
+                if "name" in param.attrib
+            },
+            returns=_clean_xml_text(returns_element) if returns_element is not None else None,
+            exceptions=exceptions,
+        )
+    return docs
+
+
+def _xml_type_id(info: TypeInfo) -> str:
+    """Get the declaring type prefix used in XML documentation member ids."""
+    return (info.FullName or info.Name).replace("+", ".")
+
+
+def _xml_type_name(info: ClrType) -> str:
+    """Get the XML documentation type reference for a runtime type."""
+    if info.IsByRef:
+        return f"{_xml_type_name(info.GetElementType())}@"
+    if info.IsPointer:
+        return f"{_xml_type_name(info.GetElementType())}*"
+    if info.IsArray:
+        rank: int = info.GetArrayRank()
+        suffix: str = "[]" if rank == 1 else f"[{','.join(['0:'] * rank)}]"
+        return f"{_xml_type_name(info.GetElementType())}{suffix}"
+    if info.IsGenericParameter:
+        prefix: str = "``" if info.DeclaringMethod is not None else "`"
+        return f"{prefix}{info.GenericParameterPosition}"
+    if info.IsGenericType:
+        definition: ClrType = info.GetGenericTypeDefinition()
+        name: str = re.sub(r"`\d+", "", (definition.FullName or definition.Name).replace("+", "."))
+        args: str = ",".join(_xml_type_name(arg) for arg in info.GetGenericArguments())
+        return f"{name}{{{args}}}"
+    return (info.FullName or info.Name).replace("+", ".")
+
+
+def _xml_constructor_id(type_info: TypeInfo, constructor: ConstructorInfo) -> str:
+    params: str = ",".join(
+        _xml_type_name(param.ParameterType) for param in constructor.GetParameters()
+    )
+    suffix: str = f"({params})" if params else ""
+    return f"M:{_xml_type_id(type_info)}.#ctor{suffix}"
+
+
+def _xml_method_id(type_info: TypeInfo, method: MethodInfo) -> str:
+    name: str = method.Name.replace(".", "#")
+    if method.IsGenericMethod:
+        name = f"{name}``{len(method.GetGenericArguments())}"
+    params: str = ",".join(_xml_type_name(param.ParameterType) for param in method.GetParameters())
+    suffix: str = ""
+    if method.Name in {"op_Implicit", "op_Explicit"}:
+        suffix = f"~{_xml_type_name(method.ReturnType)}"
+    if params:
+        return f"M:{_xml_type_id(type_info)}.{name}({params}){suffix}"
+    return f"M:{_xml_type_id(type_info)}.{name}{suffix}"
+
+
+def _xml_property_id(type_info: TypeInfo, prop: PropertyInfo) -> str:
+    params: str = ",".join(
+        _xml_type_name(param.ParameterType) for param in prop.GetIndexParameters()
+    )
+    suffix: str = f"({params})" if params else ""
+    return f"P:{_xml_type_id(type_info)}.{prop.Name.replace('.', '#')}{suffix}"
+
+
+def _is_delegate_type(info: TypeInfo) -> bool:
+    return info not in (Delegate, MulticastDelegate) and info.IsSubclassOf(  # ty:ignore[invalid-argument-type]
+        Delegate,
+    )
+
+
+def _model_type_doc_path(info: TypeInfo) -> str:
+    """Get the DocTree path that the skeleton model assigns to a runtime type."""
+    name: str = make_python_name(info.Name)
+    if _is_delegate_type(info):
+        invoke: MethodInfo = info.GetMethod("Invoke")
+        param_types: list[CType] = [
+            extract_type(param.ParameterType) or CType.VOID for param in invoke.GetParameters()
+        ]
+        unique_name: str = f"{name}({', '.join(t.full_name for t in param_types)})"
+    else:
+        generic_args: list[CType] = [
+            extract_type(arg) or CType.VOID for arg in info.GetGenericArguments()
+        ]
+        unique_name = name
+        if generic_args:
+            unique_name = f"{name}[{', '.join(t.full_name for t in generic_args)}]"
+
+    if info.IsNested:
+        return f"{_model_type_doc_path(info.DeclaringType)}.{unique_name}"
+    namespace: str | None = info.Namespace
+    return f"{namespace}.{unique_name}" if namespace else unique_name
+
+
+def _orig_param_name(parameter: ParameterInfo) -> str:
+    return "param" if parameter.Name is None else parameter.Name
+
+
+def _align_param_docs(
+    content: DocContent,
+    parameters: Sequence[CParameter],
+    orig_names: Sequence[str],
+) -> DocContent:
+    parameter_docs: dict[str, str] = {
+        param.name: content.parameters.get(orig_name, "")
+        for param, orig_name in zip(parameters, orig_names, strict=False)
+    }
+    return replace(content, parameters=parameter_docs)
+
+
+def _property_for_accessor(
+    properties: Sequence[PropertyInfo],
+    method: MethodInfo,
+) -> PropertyInfo | None:
+    for prop in properties:
+        if prop.GetGetMethod() == method or prop.GetSetMethod() == method:
+            return prop
+    return None
+
+
+def _declared_flags() -> BindingFlags:
+    return (
+        BindingFlags.Public
+        | BindingFlags.Instance
+        | BindingFlags.Static
+        | BindingFlags.DeclaredOnly
+    )
+
+
+def _collect_type_doc(
+    type_info: TypeInfo,
+    type_path: str,
+    xml_docs: Mapping[str, DocContent],
+    docs: dict[str, DocContent],
+) -> None:
+    content: DocContent | None = xml_docs.get(f"T:{_xml_type_id(type_info)}")
+    if content is None:
+        return
+    if _is_delegate_type(type_info):
+        invoke: MethodInfo = type_info.GetMethod("Invoke")
+        delegate: CDelegate = extract_delegate(type_info)
+        orig_names: list[str] = [_orig_param_name(p) for p in invoke.GetParameters()]
+        docs[type_path] = _align_param_docs(content, delegate.parameters, orig_names)
+    else:
+        docs[type_path] = content
+
+
+def _collect_constructor_docs(
+    type_info: TypeInfo,
+    type_path: str,
+    xml_docs: Mapping[str, DocContent],
+    docs: dict[str, DocContent],
+) -> None:
+    for constructor in type_info.GetConstructors(_declared_flags()):
+        content: DocContent | None = xml_docs.get(_xml_constructor_id(type_info, constructor))
+        if content is None:
+            continue
+        model: CConstructor = extract_constructor(constructor)
+        orig_names: list[str] = [_orig_param_name(p) for p in constructor.GetParameters()]
+        docs[f"{type_path}.{model.unique_name}"] = _align_param_docs(
+            content,
+            model.parameters,
+            orig_names,
+        )
+
+
+def _collect_property_docs(
+    type_info: TypeInfo,
+    type_path: str,
+    properties: Sequence[PropertyInfo],
+    xml_docs: Mapping[str, DocContent],
+    docs: dict[str, DocContent],
+) -> None:
+    for prop in properties:
+        content: DocContent | None = xml_docs.get(_xml_property_id(type_info, prop))
+        if content is not None:
+            docs[f"{type_path}.{make_python_name(prop.Name)}"] = content
+
+
+def _method_content(
+    type_info: TypeInfo,
+    method: MethodInfo,
+    properties: Sequence[PropertyInfo],
+    xml_docs: Mapping[str, DocContent],
+) -> DocContent | None:
+    if method.Name.startswith(("get_", "set_")):
+        prop: PropertyInfo | None = _property_for_accessor(properties, method)
+        if prop is None:
+            return None
+        return xml_docs.get(_xml_property_id(type_info, prop))
+    return xml_docs.get(_xml_method_id(type_info, method))
+
+
+def _collect_method_alias_docs(
+    method: MethodInfo,
+    model: CMethod,
+    content: DocContent,
+    orig_names: Sequence[str],
+    type_path: str,
+    docs: dict[str, DocContent],
+) -> None:
+    if method.Name in DUNDER_METHODS:
+        dunder_name: str
+        remove_param: bool
+        dunder_name, remove_param = DUNDER_METHODS[method.Name]
+        alias: CMethod = replace(
+            model,
+            name=dunder_name,
+            parameters=(
+                [replace(p, name="other") for p in model.parameters[1:]]
+                if remove_param
+                else model.parameters
+            ),
+            static=False,
+        )
+        alias_orig: Sequence[str] = orig_names[1:] if remove_param else orig_names
+        docs[f"{type_path}.{alias.unique_name}"] = _align_param_docs(
+            content,
+            alias.parameters,
+            alias_orig,
+        )
+    elif method.Name == "GetEnumerator":
+        alias = replace(model, name="__iter__")
+        docs[f"{type_path}.{alias.unique_name}"] = _align_param_docs(
+            content,
+            alias.parameters,
+            orig_names,
+        )
+
+
+def _collect_method_docs(
+    type_info: TypeInfo,
+    type_path: str,
+    properties: Sequence[PropertyInfo],
+    xml_docs: Mapping[str, DocContent],
+    docs: dict[str, DocContent],
+) -> None:
+    for method in type_info.GetMethods(_declared_flags()):
+        content: DocContent | None = _method_content(type_info, method, properties, xml_docs)
+        if content is None:
+            continue
+        model: CMethod = extract_method(method)
+        orig_names: list[str] = [_orig_param_name(p) for p in method.GetParameters()]
+        if not method.Name.startswith(("get_", "set_", "add_", "remove_")):
+            docs[f"{type_path}.{model.unique_name}"] = _align_param_docs(
+                content,
+                model.parameters,
+                orig_names,
+            )
+        _collect_method_alias_docs(method, model, content, orig_names, type_path, docs)
+
+
+def _collect_field_event_docs(
+    type_info: TypeInfo,
+    type_path: str,
+    xml_docs: Mapping[str, DocContent],
+    docs: dict[str, DocContent],
+) -> None:
+    for field_info in type_info.GetFields(_declared_flags()):
+        content: DocContent | None = xml_docs.get(f"F:{_xml_type_id(type_info)}.{field_info.Name}")
+        if content is not None:
+            docs[f"{type_path}.{make_python_name(field_info.Name)}"] = content
+
+    for event_info in type_info.GetEvents(_declared_flags()):
+        content = xml_docs.get(f"E:{_xml_type_id(type_info)}.{event_info.Name}")
+        if content is not None:
+            docs[f"{type_path}.{make_python_name(event_info.Name)}"] = content
+
+
+def _collect_doc_contents(
+    type_info: TypeInfo,
+    xml_docs: Mapping[str, DocContent],
+    docs: dict[str, DocContent],
+) -> None:
+    type_path: str = _model_type_doc_path(type_info)
+    _collect_type_doc(type_info, type_path, xml_docs, docs)
+    _collect_constructor_docs(type_info, type_path, xml_docs, docs)
+    properties: list[PropertyInfo] = list(type_info.GetProperties(_declared_flags()))
+    _collect_property_docs(type_info, type_path, properties, xml_docs, docs)
+    _collect_method_docs(type_info, type_path, properties, xml_docs, docs)
+    _collect_field_event_docs(type_info, type_path, xml_docs, docs)
+    for nested_info in type_info.GetNestedTypes(BindingFlags.Public):
+        _collect_doc_contents(nested_info, xml_docs, docs)
+
+
+def _docs_to_tree(docs: Mapping[str, DocContent]) -> DocTree:
+    """Build a DocTree from documentation keyed by fully qualified paths."""
+
+    def build_nodes(entries: Sequence[tuple[Sequence[str], DocContent]]) -> list[DocNode]:
+        grouped: dict[
+            str,
+            tuple[DocContent | None, list[tuple[Sequence[str], DocContent]]],
+        ] = {}
+        for parts, content in entries:
+            name: str = parts[0]
+            rest: Sequence[str] = parts[1:]
+            existing: tuple[DocContent | None, list[tuple[Sequence[str], DocContent]]] | None = (
+                grouped.get(name)
+            )
+            if existing is None:
+                existing = (None, [])
+                grouped[name] = existing
+            _, children = existing
+            if rest:
+                children.append((rest, content))
+            else:
+                grouped[name] = (content, children)
+
+        nodes: list[DocNode] = []
+        for name, (content, children_entries) in sorted(grouped.items()):
+            children_nodes: list[DocNode] = build_nodes(children_entries)
+            if content is None:
+                nodes.append(DocNode(name, children=children_nodes))
+                continue
+            is_callable: bool = "(" in name
+            nodes.append(
+                DocNode(
+                    name=name,
+                    doc=content.doc,
+                    parameter_docs=(dict(content.parameters) or None) if is_callable else None,
+                    return_doc=content.returns,
+                    exception_docs=dict(content.exceptions) if content.exceptions else None,
+                    children=children_nodes,
+                ),
+            )
+        return nodes
+
+    entries: list[tuple[Sequence[str], DocContent]] = [
+        (DocTree.split_path(path), content) for path, content in docs.items()
+    ]
+    return DocTree(children=build_nodes(entries))
+
+
+def extract_doc_tree(
+    assembly: CAssembly,
+    cs_assembly: Assembly,
+    xml_path: Path,
+) -> DocTree:
+    """Create a DocTree for the skeleton enriched with compiler XML documentation."""
+    xml_docs: Mapping[str, DocContent] = parse_xml_docs(xml_path)
+    docs: dict[str, DocContent] = {}
+    info: TypeInfo
+    for info in cs_assembly.GetTypes():
+        if _is_valid_type(info):
+            _collect_doc_contents(info, xml_docs, docs)
+    return DocTree.merge(assembly.doc_tree(), _docs_to_tree(docs))
+
+
+def _extract_assembly(assembly_name: str, output_dir: Path) -> None:
+    """Extract type information and documentation from one assembly."""
+    logger.info("Extracting assembly: %r", assembly_name)
+
+    cs_assembly: Assembly = clr.AddReference(assembly_name)  # ty:ignore[unresolved-attribute]
+
+    type_definitions: dict[str, list[CTypeDefinition]] = defaultdict(list)
+    info: TypeInfo
+    # TODO(Ryan): Need better handling for when types cannot be gotten from an assembly
+    for info in (t for t in cs_assembly.GetTypes() if _is_valid_type(t)):
+        type_definition: CTypeDefinition | None = extract_type_def(info)
+        if type_definition is None:
+            logger.warning("Unable to parse type: %s", info.FullName)
+            continue
+        type_definitions[type_definition.namespace].append(type_definition)
+
+    assembly: CAssembly = CAssembly(
+        name=cs_assembly.GetName().Name,
+        version=cs_assembly.GetName().Version.ToString(),
+        namespaces={
+            namespace.name: namespace
+            for namespace in sorted(
+                CNamespace(name=name, types={t.unique_name: t for t in sorted(types)})
+                for name, types in type_definitions.items()
+            )
+        },
+    )
+    skeleton_file: Path = output_dir / f"{assembly.name}_{assembly.version}_skeleton.json"
+    logger.debug("Generating skeleton file: '%s'", skeleton_file)
+    skeleton_file.write_text(json.dumps(assembly.to_json(), indent=2))
+
+    doc_tree: DocTree = assembly.doc_tree()
+    location: str = cs_assembly.Location
+    xml_path: Path | None = Path(location).with_suffix(".xml") if location else None
+    if xml_path is not None and xml_path.is_file():
+        try:
+            doc_tree = extract_doc_tree(assembly, cs_assembly, xml_path)
+        except (OSError, ET.ParseError):
+            logger.warning("Unable to parse XML documentation: '%s'", xml_path, exc_info=True)
+
+    doc_file: Path = output_dir / f"{assembly.name}_{assembly.version}_doc.json"
+    logger.debug("Generating doc file: '%s'", doc_file)
+    doc_file.write_text(json.dumps(doc_tree.to_json(), indent=2))
+
+
 def extract_assemblies(
     assemblies: Sequence[str],
     output_dir: Path,
     threads: int,
+    *,
+    skip_failed: bool = False,
 ) -> None:
     """Extract type information from the provided assemblies."""
 
     def extract_assembly(assembly_name: str, output_dir: Path = output_dir) -> None:
-        logger.info("Extracting assembly: %r", assembly_name)
-
-        cs_assembly: Assembly = clr.AddReference(assembly_name)  # ty:ignore[unresolved-attribute]
-
-        def valid_type(type_info: TypeInfo) -> bool:
-            if type_info.Namespace is None or type_info.IsNested:
-                return False
-            if "." in type_info.Namespace:
-                return all(map(_is_valid_python_name, type_info.Namespace.split(".")))
-            return _is_valid_python_name(type_info.Namespace)
-
-        type_definitions: dict[str, list[CTypeDefinition]] = defaultdict(list)
-        info: TypeInfo
-        # TODO(Ryan): Need better handling for when types cannot be gotten from an assembly
-        for info in (t for t in cs_assembly.GetTypes() if valid_type(t)):
-            type_definition: CTypeDefinition | None = extract_type_def(info)
-            if type_definition is None:
-                logger.warning("Unable to parse type: %s", info.FullName)
-                continue
-            type_definitions[type_definition.namespace].append(type_definition)
-
-        assembly: CAssembly = CAssembly(
-            name=cs_assembly.GetName().Name,
-            version=cs_assembly.GetName().Version.ToString(),
-            namespaces={
-                namespace.name: namespace
-                for namespace in sorted(
-                    CNamespace(name=name, types={t.unique_name: t for t in sorted(types)})
-                    for name, types in type_definitions.items()
-                )
-            },
-        )
-        skeleton_file: Path = output_dir / f"{assembly.name}_{assembly.version}_skeleton.json"
-        logger.debug("Generating skeleton file: '%s'", skeleton_file)
-        skeleton_file.write_text(json.dumps(assembly.to_json(), indent=2))
-
-        doc_file: Path = output_dir / f"{assembly.name}_{assembly.version}_doc.json"
-        logger.debug("Generating doc file: '%s'", doc_file)
-        doc_file.write_text(json.dumps(assembly.doc_tree().to_json(), indent=2))
+        try:
+            _extract_assembly(assembly_name, output_dir)
+        except Exception:
+            if not skip_failed:
+                raise
+            logger.exception("Failed to extract assembly: %r", assembly_name)
 
     if threads > 1:
         executor: Executor
@@ -574,6 +1046,7 @@ def command_extract(args: ExtractArguments) -> CommandResult:
         assembly_names,
         args.output_dir,
         args.threads,
+        skip_failed=args.skip_failed,
     )
 
     return 0
