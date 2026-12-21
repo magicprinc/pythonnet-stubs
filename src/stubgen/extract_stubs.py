@@ -15,7 +15,9 @@ from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 from typing import override
-from xml.etree import ElementTree as ET
+
+# Reads local compiler-generated XML documentation.
+from xml.etree import ElementTree as ET  # nosec B405
 
 import clr
 from System import Delegate
@@ -34,6 +36,7 @@ from stubgen.model import CDelegate
 from stubgen.model import CEnum
 from stubgen.model import CEvent
 from stubgen.model import CField
+from stubgen.model import CMember
 from stubgen.model import CMethod
 from stubgen.model import CNamespace
 from stubgen.model import CParameter
@@ -115,7 +118,7 @@ def extract_type(info: TypeInfo | None, use_generic: bool = False) -> CType | No
     extracted: CType = CType(
         name=name,
         namespace=None if generic else info.Namespace,
-        inner=list(map(extract_type, info.GetGenericArguments())),
+        inner=_extract_type_list(info.GetGenericArguments()),
         reference=reference,
         generic=generic,
         nullable=nullable,
@@ -123,6 +126,15 @@ def extract_type(info: TypeInfo | None, use_generic: bool = False) -> CType | No
 
     if info.IsArray and extracted.name != "Array":
         return CType(name="Array", namespace="System", inner=[extracted])
+    return extracted
+
+
+def _extract_type_list(infos: Iterable[ClrType | None]) -> list[CType]:
+    extracted: list[CType] = []
+    for info in infos:
+        ctype: CType | None = extract_type(info)
+        if ctype is not None:
+            extracted.append(ctype)
     return extracted
 
 
@@ -232,20 +244,23 @@ def _extract_members[T: CWrapper](
     if skip_parents:
         return found
 
-    binding_flags: BindingFlags = BindingFlags.Public | BindingFlags.Instance
+    binding_flags = BindingFlags.Public | BindingFlags.Instance
     parent: TypeInfo
     for parent in get_parents(type_info):
         member: T
         for member in member_func(parent, binding_flags):
-            # noinspection PyTypeChecker
             key: str = member.unique_name
             try:
-                if isinstance(found[key], CTypeDefinition):
-                    # noinspection PyUnresolvedReferences
-                    found[key] = replace(found[key], parent=member.parent)
+                existing: T = found[key]
+                if isinstance(existing, CTypeDefinition) and isinstance(
+                    member,
+                    CTypeDefinition,
+                ):
+                    found[key] = replace(existing, parent=member.parent)
+                elif isinstance(existing, CMember) and isinstance(member, CMember):
+                    found[key] = replace(existing, declaring_type=member.declaring_type)
                 else:
-                    # noinspection PyUnresolvedReferences
-                    found[key] = replace(found[key], declaring_type=member.declaring_type)
+                    found[key] = member
             except KeyError:
                 found[key] = member
 
@@ -381,9 +396,9 @@ def extract_class(info: TypeInfo) -> CClass:
         namespace=info.Namespace,
         parent=extract_type(info.DeclaringType),
         abstract=info.IsAbstract,
-        generic_args=list(map(extract_type, info.GetGenericArguments())),
+        generic_args=_extract_type_list(info.GetGenericArguments()),
         super_class=extract_type(info.BaseType),
-        interfaces=sorted(map(extract_type, info.GetInterfaces())),
+        interfaces=sorted(_extract_type_list(info.GetInterfaces())),
         fields=_extract_members(info, _get_fields),
         constructors=_extract_members(info, _get_constructors, skip_parents=True),
         properties=_extract_members(info, _get_properties),
@@ -488,7 +503,8 @@ def _clean_xml_text(element: ET.Element | None) -> str:
 
 def parse_xml_docs(xml_path: Path) -> Mapping[str, DocContent]:
     """Parse compiler XML documentation into DocContent keyed by XML member id."""
-    root: ET.Element = ET.parse(xml_path).getroot()
+    # Parses compiler-generated XML documentation next to the assembly.
+    root: ET.Element = ET.parse(xml_path).getroot()  # nosec B314
     members: ET.Element | None = root.find("members")
     if members is None:
         return {}
@@ -817,7 +833,7 @@ def _docs_to_tree(docs: Mapping[str, DocContent]) -> DocTree:
             str,
             tuple[DocContent | None, list[tuple[Sequence[str], DocContent]]],
         ] = {}
-        for parts, content in entries:
+        for parts, doc_content in entries:
             name: str = parts[0]
             rest: Sequence[str] = parts[1:]
             existing: tuple[DocContent | None, list[tuple[Sequence[str], DocContent]]] | None = (
@@ -828,24 +844,28 @@ def _docs_to_tree(docs: Mapping[str, DocContent]) -> DocTree:
                 grouped[name] = existing
             _, children = existing
             if rest:
-                children.append((rest, content))
+                children.append((rest, doc_content))
             else:
-                grouped[name] = (content, children)
+                grouped[name] = (doc_content, children)
 
         nodes: list[DocNode] = []
-        for name, (content, children_entries) in sorted(grouped.items()):
+        for name, (node_content, children_entries) in sorted(grouped.items()):
             children_nodes: list[DocNode] = build_nodes(children_entries)
-            if content is None:
+            if node_content is None:
                 nodes.append(DocNode(name, children=children_nodes))
                 continue
             is_callable: bool = "(" in name
             nodes.append(
                 DocNode(
                     name=name,
-                    doc=content.doc,
-                    parameter_docs=(dict(content.parameters) or None) if is_callable else None,
-                    return_doc=content.returns,
-                    exception_docs=dict(content.exceptions) if content.exceptions else None,
+                    doc=node_content.doc,
+                    parameter_docs=(
+                        (dict(node_content.parameters) or None) if is_callable else None
+                    ),
+                    return_doc=node_content.returns,
+                    exception_docs=(
+                        dict(node_content.exceptions) if node_content.exceptions else None
+                    ),
                     children=children_nodes,
                 ),
             )
@@ -886,7 +906,11 @@ def _extract_assembly(assembly_name: str, output_dir: Path) -> None:
         if type_definition is None:
             logger.warning("Unable to parse type: %s", info.FullName)
             continue
-        type_definitions[type_definition.namespace].append(type_definition)
+        namespace: str | None = type_definition.namespace
+        if namespace is None:
+            logger.warning("Unable to extract namespace for type: %s", info.FullName)
+            continue
+        type_definitions[namespace].append(type_definition)
 
     assembly: CAssembly = CAssembly(
         name=cs_assembly.GetName().Name,

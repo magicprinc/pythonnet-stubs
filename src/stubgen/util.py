@@ -10,7 +10,6 @@ from collections.abc import Sequence
 from typing import TYPE_CHECKING
 
 import clr  # noqa: F401
-from packaging.version import Version
 from System import Array
 from System.Collections.Generic import Dictionary
 from System.Collections.Generic import List
@@ -69,8 +68,10 @@ def compare_string(x: str | None, y: str | None) -> CompareResults:
 
 
 def compare_version(x: str, y: str) -> CompareResults:
-    """Compare two str values as Version objects."""
-    return 0 if (v_x := Version(x)) == (v_y := Version(y)) else (-1 if v_x < v_y else 1)
+    """Compare two dot-separated numeric version strings."""
+    v_x: tuple[int, ...] = tuple(int(part) for part in x.split("."))
+    v_y: tuple[int, ...] = tuple(int(part) for part in y.split("."))
+    return 0 if v_x == v_y else (-1 if v_x < v_y else 1)
 
 
 def merge_string(x: str | None, y: str | None) -> str | None:
@@ -145,8 +146,8 @@ def merge_mapping[T](
             obj2: T
             for name, obj2 in y.items():  # ty:ignore[possibly-missing-attribute]
                 if name in merged:
-                    obj1: T = merged[name]
-                    obj2: T = merge_func(obj1, obj2)
+                    obj1 = merged[name]
+                    obj2 = merge_func(obj1, obj2)
                 merged[name] = obj2
             return merged
     # This should never be reached, as long as the parameter types are correct

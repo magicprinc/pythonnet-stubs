@@ -41,19 +41,23 @@ dependencies = [
 dynamic = ["version"]
 
 [project.urls]
-Homepage = "https://github.com/Mimer29or40/pythonnet-stubs"
-Download = "https://github.com/Mimer29or40/pythonnet-stubs/releases"
-Source = "https://github.com/Mimer29or40/pythonnet-stubs"
-Documentation = "https://github.com/Mimer29or40/pythonnet-stubs/wiki"
-"Issue Tracker" = "https://github.com/Mimer29or40/pythonnet-stubs/issues"
+Homepage = "https://github.com/magicprinc/pythonnet-stubs"
+Download = "https://github.com/magicprinc/pythonnet-stubs/releases"
+Source = "https://github.com/magicprinc/pythonnet-stubs"
+Documentation = "https://github.com/magicprinc/pythonnet-stubs/wiki"
+"Issue Tracker" = "https://github.com/magicprinc/pythonnet-stubs/issues"
 
 [project.scripts]
 stubgen = "stubgen.__main__:main"
 
 [project.optional-dependencies]
 tests = [
-    "tox>=4.32.0",
+    "bandit>=1.9",
+    "mypy>=2.4",
     "pytest>=9.0.2",
+    "pytest-cov>=7.1",
+    "ruff>=0.17",
+    "tox>=4.32.0",
 ]
 
 [build-system]
@@ -69,7 +73,7 @@ local_scheme = "no-local-version"
 
 [tool.ruff]
 # https://docs.astral.sh/ruff/settings/
-fix = true
+fix = false
 line-length = 100
 
 [tool.ruff.format]
@@ -176,6 +180,24 @@ force-single-line = true
 known-third-party = ["System", "Microsoft", "Internal", "Accessibility", "MS"]
 known-first-party = ["stubgen"]
 required-imports = ["from __future__ import annotations"]
+
+[tool.mypy]
+files = ["src/stubgen"]
+python_version = "3.13"
+check_untyped_defs = true
+disallow_untyped_defs = true
+warn_unused_ignores = true
+warn_redundant_casts = true
+
+[[tool.mypy.overrides]]
+module = ["clr", "clr.*", "System", "System.*", "ruff", "ruff.*"]
+ignore_missing_imports = true
+
+[tool.bandit]
+exclude_dirs = ["test"]
+
+[tool.coverage.run]
+branch = true
 
 [tool.ty.rules]
 

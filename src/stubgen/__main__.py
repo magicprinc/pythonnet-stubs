@@ -93,20 +93,19 @@ def main(*args: str) -> CommandResult:
         if verbose:
             from stubgen.log import root_handler
 
-            assert root_handler is not None
-
-            root_handler.setLevel(logging.DEBUG)
+            if root_handler is not None:
+                root_handler.setLevel(logging.DEBUG)
 
         output_dir: Path = parsed_args.output_dir
         output_dir.mkdir(parents=True, exist_ok=True)
 
         match parsed_args.command:
             case "extract":
-                command_args: ExtractArguments = ExtractArguments(**parsed_args.__dict__)
-                exit_code = command_extract(command_args)
+                extract_args = ExtractArguments(**parsed_args.__dict__)
+                exit_code = command_extract(extract_args)
             case "build":
-                command_args: BuildArguments = BuildArguments(**parsed_args.__dict__)
-                exit_code = command_build(command_args)
+                build_args = BuildArguments(**parsed_args.__dict__)
+                exit_code = command_build(build_args)
     except Exception as e:
         logger.exception("An unhandled exception occurred:", exc_info=e)
         exit_code = str(e)

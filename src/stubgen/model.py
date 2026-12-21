@@ -8,12 +8,12 @@ from abc import abstractmethod
 from collections.abc import Mapping
 from dataclasses import dataclass
 from dataclasses import field
-from functools import partial
 from textwrap import TextWrapper
 from typing import TYPE_CHECKING
 from typing import Any
 from typing import ClassVar
 from typing import Self
+from typing import cast
 from typing import override
 
 from stubgen.log import get_logger
@@ -38,6 +38,21 @@ logger: Logger = get_logger(__name__)
 def _escape_docstring(text: str) -> str:
     """Escape characters that would break a triple-quoted docstring."""
     return text.replace("\\", "\\\\").replace('"', '\\"')
+
+
+def _as_mapping(value: JsonType, context: str) -> Mapping[str, Any]:
+    """Validate that a decoded JSON value is an object."""
+    if not isinstance(value, Mapping):
+        raise TypeError(f"{context} must be a JSON object, got {type(value).__name__}")
+    return value
+
+
+def _merge_strings(x: str, y: str) -> str:
+    return merge_string(x, y) or ""
+
+
+def _merge_line_sequences(x: Sequence[str], y: Sequence[str]) -> Sequence[str]:
+    return merge_sequence(x, y, _merge_strings) or []
 
 
 @dataclass(frozen=True)
@@ -65,19 +80,21 @@ class DocTree:
     @classmethod
     def from_json(cls, obj: JsonType) -> Self:
         """Convert a JSON object into a DocTree."""
-        assert isinstance(obj, Mapping)
+        data: Mapping[str, Any] = _as_mapping(obj, "DocTree")
 
-        return cls(children=[DocNode.from_json(k, v) for k, v in obj.items()])  # ty:ignore[invalid-argument-type]
+        return cls(children=[DocNode.from_json(k, v) for k, v in data.items()])
 
     @classmethod
     def merge(cls, obj1: Self, obj2: Self) -> Self:
         """Merge two DocTrees into a single DocTree."""
-        children: Mapping[str, DocNode] | None = merge_mapping(
-            {c.name: c for c in obj1.children},
-            {c.name: c for c in obj2.children},
-            DocNode.merge,
+        children: Mapping[str, DocNode] = (
+            merge_mapping(
+                {c.name: c for c in obj1.children},
+                {c.name: c for c in obj2.children},
+                DocNode.merge,
+            )
+            or {}
         )
-        assert children is not None
 
         return cls(children=sorted(children.values(), key=lambda c: c.name))
 
@@ -198,7 +215,7 @@ class DocNode:
         if len(self.doc_formatted) > 0:
             line_index: int = 0
             while line_index < len(result):
-                line: str = result[line_index]
+                line = result[line_index]
                 for replace_str, replace_seq in self.doc_formatted.items():
                     replace_str = f"%{replace_str}%"
                     if replace_str in line:
@@ -230,17 +247,15 @@ class DocNode:
     @classmethod
     def from_json(cls, name: str, obj: JsonType) -> Self:
         """Convert a JSON object into a DocTree."""
-        assert isinstance(obj, Mapping)
-
-        obj: dict[str, Any] = dict(obj)  # ty:ignore[no-matching-overload]
+        data: dict[str, Any] = dict(_as_mapping(obj, "DocNode"))
         return cls(
             name=name,
-            doc=obj.pop("doc", ""),
-            doc_formatted=obj.pop("doc_formatted", {}),
-            parameter_docs=obj.pop("parameters", None),
-            return_doc=obj.pop("return", None),
-            exception_docs=obj.pop("exceptions", None),
-            children=[cls.from_json(k, v) for k, v in obj.items()],
+            doc=data.pop("doc", ""),
+            doc_formatted=data.pop("doc_formatted", {}),
+            parameter_docs=data.pop("parameters", None),
+            return_doc=data.pop("return", None),
+            exception_docs=data.pop("exceptions", None),
+            children=[cls.from_json(k, v) for k, v in data.items()],
         )
 
     @classmethod
@@ -254,7 +269,7 @@ class DocNode:
             merge_mapping(
                 obj1.doc_formatted,
                 obj2.doc_formatted,
-                partial(merge_sequence, merge_func=merge_string),  # ty:ignore[invalid-argument-type]
+                _merge_line_sequences,
             )
             or {}
         )
@@ -262,7 +277,7 @@ class DocNode:
         parameter_docs: Mapping[str, str] | None = merge_mapping(
             obj1.parameter_docs,
             obj2.parameter_docs,
-            merge_string,
+            _merge_strings,
         )
 
         return_doc: str | None = merge_string(obj1.return_doc, obj2.return_doc)
@@ -270,7 +285,7 @@ class DocNode:
         exception_docs: Mapping[str, str] | None = merge_mapping(
             obj1.exception_docs,
             obj2.exception_docs,
-            merge_string,
+            _merge_strings,
         )
         if exception_docs is not None:
             exception_docs = dict(sorted(exception_docs.items()))
@@ -345,7 +360,7 @@ class CWrapper(ABC):
 
     @classmethod
     @abstractmethod
-    def from_json(cls, json: JsonType) -> Self:
+    def from_json(cls, json: JsonType) -> Self | None:
         """Convert a JSON compatible object into a C# wrapper object."""
 
     @classmethod
@@ -436,11 +451,11 @@ class CType(CWrapper):
 
     @classmethod
     @override
-    def from_json(cls, json: JsonType) -> Self | None:  # ty:ignore[invalid-method-override]
+    def from_json(cls, json: JsonType) -> Self | None:
         if json is None:
             return None
-
-        assert isinstance(json, str)
+        if not isinstance(json, str):
+            raise TypeError(f"CType JSON must be a string, got {type(json).__name__}")
 
         match: re.Match[str] | None = re.match(
             r"(?:(\w+(?:\.\w+)*):)?(\$?\*?\w+(?:\.\w+)*\??)(?:\[(.*)])?",
@@ -453,7 +468,7 @@ class CType(CWrapper):
         inner: Sequence[CType] = []
         if (inner_str := match.group(3)) is not None:
             # Split inner types on comma-space pairs that are not between brackets
-            inner = list(map(CType.from_json, re.split(r", (?![^\[\]]*])", inner_str)))
+            inner = _parse_type_list(re.split(r", (?![^\[\]]*])", inner_str))
         return cls(
             name=re.sub(r"[?$*]", "", name),
             namespace=match.group(1),
@@ -471,7 +486,7 @@ class CType(CWrapper):
             return c
         if (c := compare_string(x.name, y.name)) != 0:
             return c
-        if (c := cls.compare_seq(x.inner, y.inner)) != 0:
+        if (c := CType.compare_seq(x.inner, y.inner)) != 0:
             return c
         if (c := compare_boolean(x.reference, y.reference)) != 0:
             return c
@@ -483,6 +498,16 @@ class CType(CWrapper):
 
 
 CType.VOID = CType(name="Void", namespace="System")
+
+
+def _parse_type_list(values: Sequence[JsonType]) -> list[CType]:
+    parsed: list[CType] = []
+    for value in values:
+        ctype: CType | None = CType.from_json(value)
+        if ctype is None:
+            raise ValueError(f"Invalid CType JSON: {value!r}")
+        parsed.append(ctype)
+    return parsed
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -505,13 +530,13 @@ class CParameter(CWrapper):
     @classmethod
     @override
     def from_json(cls, json: JsonType) -> Self:
-        assert isinstance(json, Mapping)
+        data = _as_mapping(json, "CParameter")
 
         return cls(
-            name=json["name"],
-            type=CType.from_json(json["type"]) or CType.VOID,
-            default=json["default"],
-            out=json["out"],
+            name=data["name"],
+            type=CType.from_json(data["type"]) or CType.VOID,
+            default=data["default"],
+            out=data["out"],
         )
 
     @classmethod
@@ -560,13 +585,13 @@ class CField(CMember):
     @classmethod
     @override
     def from_json(cls, json: JsonType) -> Self:
-        assert isinstance(json, Mapping)
+        data = _as_mapping(json, "CField")
 
         return cls(
-            name=json["name"],
-            declaring_type=CType.from_json(json["declaring_type"]) or CType.VOID,
-            return_type=CType.from_json(json["return_type"]) or CType.VOID,
-            static=json["static"],
+            name=data["name"],
+            declaring_type=CType.from_json(data["declaring_type"]) or CType.VOID,
+            return_type=CType.from_json(data["return_type"]) or CType.VOID,
+            static=data["static"],
         )
 
 
@@ -600,11 +625,11 @@ class CConstructor(CMember):
     @classmethod
     @override
     def from_json(cls, json: JsonType) -> Self:
-        assert isinstance(json, Mapping)
+        data = _as_mapping(json, "CConstructor")
 
         return cls(
-            declaring_type=CType.from_json(json["declaring_type"]) or CType.VOID,
-            parameters=list(map(CParameter.from_json, json["parameters"])),
+            declaring_type=CType.from_json(data["declaring_type"]) or CType.VOID,
+            parameters=list(map(CParameter.from_json, data["parameters"])),
         )
 
     @classmethod
@@ -641,14 +666,14 @@ class CProperty(CMember):
     @classmethod
     @override
     def from_json(cls, json: JsonType) -> Self:
-        assert isinstance(json, Mapping)
+        data = _as_mapping(json, "CProperty")
 
         return cls(
-            name=json["name"],
-            declaring_type=CType.from_json(json["declaring_type"]) or CType.VOID,
-            type=CType.from_json(json["type"]) or CType.VOID,
-            setter=json["setter"],
-            static=json["static"],
+            name=data["name"],
+            declaring_type=CType.from_json(data["declaring_type"]) or CType.VOID,
+            type=CType.from_json(data["type"]) or CType.VOID,
+            setter=data["setter"],
+            static=data["static"],
         )
 
 
@@ -694,14 +719,14 @@ class CMethod(CMember):
     @classmethod
     @override
     def from_json(cls, json: JsonType) -> Self:
-        assert isinstance(json, Mapping)
+        data = _as_mapping(json, "CMethod")
 
         return cls(
-            name=json["name"],
-            declaring_type=CType.from_json(json["declaring_type"]) or CType.VOID,
-            parameters=list(map(CParameter.from_json, json["parameters"])),
-            return_types=list(map(CType.from_json, json["return_types"])),
-            static=json["static"],
+            name=data["name"],
+            declaring_type=CType.from_json(data["declaring_type"]) or CType.VOID,
+            parameters=list(map(CParameter.from_json, data["parameters"])),
+            return_types=_parse_type_list(data["return_types"]),
+            static=data["static"],
         )
 
     @classmethod
@@ -736,12 +761,12 @@ class CEvent(CMember):
     @classmethod
     @override
     def from_json(cls, json: JsonType) -> Self:
-        assert isinstance(json, Mapping)
+        data = _as_mapping(json, "CEvent")
 
         return cls(
-            name=json["name"],
-            declaring_type=CType.from_json(json["declaring_type"]) or CType.VOID,
-            type=CType.from_json(json["type"]) or CType.VOID,
+            name=data["name"],
+            declaring_type=CType.from_json(data["declaring_type"]) or CType.VOID,
+            type=CType.from_json(data["type"]) or CType.VOID,
         )
 
 
@@ -778,15 +803,15 @@ class CTypeDefinition(CWrapper, DocNodeMixin, MergeMixin, ABC):
     @classmethod
     @override
     def from_json(cls, json: JsonType) -> Self:
-        assert isinstance(json, Mapping)
+        data = _as_mapping(json, "CTypeDefinition")
 
-        match json["type"]:
+        match data["type"]:
             case "class":
-                return CClass.from_json(json)  # ty:ignore[invalid-return-type]
+                return cast("Self", CClass.from_json(json))
             case "enum":
-                return CEnum.from_json(json)  # ty:ignore[invalid-return-type]
+                return cast("Self", CEnum.from_json(json))
             case "delegate":
-                return CDelegate.from_json(json)  # ty:ignore[invalid-return-type]
+                return cast("Self", CDelegate.from_json(json))
         raise NotImplementedError  # pragma: no cover
 
     @classmethod
@@ -794,11 +819,11 @@ class CTypeDefinition(CWrapper, DocNodeMixin, MergeMixin, ABC):
     def merge(cls, obj1: Self, obj2: Self) -> Self:  # ty:ignore[invalid-method-override]
         match obj1, obj2:
             case CClass(), CClass():
-                return CClass.merge(obj1, obj2)  # ty:ignore[invalid-return-type, invalid-argument-type]
+                return cast("Self", CClass.merge(obj1, obj2))
             case CEnum(), CEnum():
-                return CEnum.merge(obj1, obj2)  # ty:ignore[invalid-return-type, invalid-argument-type]
+                return cast("Self", CEnum.merge(obj1, obj2))
             case CDelegate(), CDelegate():
-                return CDelegate.merge(obj1, obj2)  # ty:ignore[invalid-return-type, invalid-argument-type]
+                return cast("Self", CDelegate.merge(obj1, obj2))
         # noinspection PyUnreachableCode
         raise TypeError(
             f"Type definitions are not the same: {type(obj1)} != {type(obj2)}",
@@ -864,22 +889,22 @@ class CClass(CTypeDefinition):
     @classmethod
     @override
     def from_json(cls, json: JsonType) -> Self:
-        assert isinstance(json, Mapping)
+        data = _as_mapping(json, "CClass")
 
         return cls(
-            name=json["name"],
-            namespace=json["namespace"],
-            parent=CType.from_json(json["parent"]),
-            abstract=json["abstract"],
-            generic_args=list(map(CType.from_json, json["generic_args"])),
-            super_class=CType.from_json(json["super_class"]),
-            interfaces=list(map(CType.from_json, json["interfaces"])),
-            fields={k: CField.from_json(v) for k, v in json["fields"].items()},
-            constructors={k: CConstructor.from_json(v) for k, v in json["constructors"].items()},
-            properties={k: CProperty.from_json(v) for k, v in json["properties"].items()},
-            methods={k: CMethod.from_json(v) for k, v in json["methods"].items()},
-            events={k: CEvent.from_json(v) for k, v in json["events"].items()},
-            nested_types={k: CTypeDefinition.from_json(v) for k, v in json["nested_types"].items()},
+            name=data["name"],
+            namespace=data["namespace"],
+            parent=CType.from_json(data["parent"]),
+            abstract=data["abstract"],
+            generic_args=_parse_type_list(data["generic_args"]),
+            super_class=CType.from_json(data["super_class"]),
+            interfaces=_parse_type_list(data["interfaces"]),
+            fields={k: CField.from_json(v) for k, v in data["fields"].items()},
+            constructors={k: CConstructor.from_json(v) for k, v in data["constructors"].items()},
+            properties={k: CProperty.from_json(v) for k, v in data["properties"].items()},
+            methods={k: CMethod.from_json(v) for k, v in data["methods"].items()},
+            events={k: CEvent.from_json(v) for k, v in data["events"].items()},
+            nested_types={k: CTypeDefinition.from_json(v) for k, v in data["nested_types"].items()},
         )
 
     @classmethod
@@ -983,13 +1008,13 @@ class CEnum(CTypeDefinition):
     @classmethod
     @override
     def from_json(cls, json: JsonType) -> Self:
-        assert isinstance(json, Mapping)
+        data = _as_mapping(json, "CEnum")
 
         return cls(
-            name=json["name"],
-            namespace=json["namespace"],
-            parent=CType.from_json(json["parent"]),
-            fields=list(json["fields"]),
+            name=data["name"],
+            namespace=data["namespace"],
+            parent=CType.from_json(data["parent"]),
+            fields=list(data["fields"]),
         )
 
     @classmethod
@@ -1042,14 +1067,14 @@ class CDelegate(CTypeDefinition):
     @classmethod
     @override
     def from_json(cls, json: JsonType) -> Self:
-        assert isinstance(json, Mapping)
+        data = _as_mapping(json, "CDelegate")
 
         return cls(
-            name=json["name"],
-            namespace=json["namespace"],
-            parent=CType.from_json(json["parent"]),
-            parameters=list(map(CParameter.from_json, json["parameters"])),
-            return_type=CType.from_json(json["return_type"]) or CType.VOID,
+            name=data["name"],
+            namespace=data["namespace"],
+            parent=CType.from_json(data["parent"]),
+            parameters=list(map(CParameter.from_json, data["parameters"])),
+            return_type=CType.from_json(data["return_type"]) or CType.VOID,
         )
 
     @classmethod
@@ -1093,11 +1118,11 @@ class CNamespace(CWrapper, DocNodeMixin, MergeMixin):
     @classmethod
     @override
     def from_json(cls, json: JsonType) -> Self:
-        assert isinstance(json, Mapping)
+        data = _as_mapping(json, "CNamespace")
 
         return cls(
-            name=json["name"],
-            types={k: CTypeDefinition.from_json(v) for k, v in json["types"].items()},
+            name=data["name"],
+            types={k: CTypeDefinition.from_json(v) for k, v in data["types"].items()},
         )
 
     @classmethod
@@ -1123,7 +1148,8 @@ class CNamespace(CWrapper, DocNodeMixin, MergeMixin):
 class CAssembly(CWrapper):
     """C# Assembly wrapper."""
 
-    version: str = "0.0.0.0"
+    # Default assembly version, not a network bind address.
+    version: str = "0.0.0.0"  # nosec B104
     namespaces: Mapping[str, CNamespace] = field(default_factory=dict)
 
     @override
@@ -1148,12 +1174,12 @@ class CAssembly(CWrapper):
     @classmethod
     @override
     def from_json(cls, json: JsonType) -> Self:
-        assert isinstance(json, Mapping)
+        data = _as_mapping(json, "CAssembly")
 
         return cls(
-            name=json["name"],
-            version=json["version"],
-            namespaces={k: CNamespace.from_json(v) for k, v in json["namespaces"].items()},
+            name=data["name"],
+            version=data["version"],
+            namespaces={k: CNamespace.from_json(v) for k, v in data["namespaces"].items()},
         )
 
     @classmethod

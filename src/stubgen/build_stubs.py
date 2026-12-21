@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import contextlib
 import json
-import subprocess
+
+# Runs the local ruff binary without a shell.
+import subprocess  # nosec B404
 from concurrent.futures import Executor
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
@@ -164,6 +166,13 @@ class Builder:
         if parent_path is not None:
             return f"{parent_path}.{obj.unique_name}"
         return obj.doc_path
+
+    def _require_doc_node(self, path: str) -> DocNode:
+        """Get a documentation node, with an empty placeholder when the path is unknown."""
+        doc_node: DocNode | None = self.doc_tree[path]
+        if doc_node is None:
+            return DocNode(path.rsplit(".", 1)[-1])
+        return doc_node
 
     def _member_doc_node(self, obj: CMember, owner_path: str | None = None) -> DocNode:
         """Find documentation for a member in its declaring type or the type being built."""
@@ -484,8 +493,7 @@ class Builder:
         ]
 
         type_path: str = self._type_doc_path(obj, parent_path)
-        doc_node: DocNode | None = self.doc_tree[type_path]
-        assert doc_node is not None
+        doc_node: DocNode = self._require_doc_node(type_path)
         lines.extend(doc_node.doc_string(line_length=self.line_length, indent=indent + 1))
 
         lines.extend(self.build_fields(obj, indent=indent + 1, owner_path=type_path))
@@ -521,15 +529,13 @@ class Builder:
         ]
 
         type_path: str = self._type_doc_path(obj, parent_path)
-        doc_node: DocNode | None = self.doc_tree[type_path]
-        assert doc_node is not None
+        doc_node: DocNode = self._require_doc_node(type_path)
         lines.extend(doc_node.doc_string(line_length=self.line_length, indent=indent + 1))
 
         for field_obj in obj.fields:
             lines.append(f"{'    ' * (indent + 1)}{field_obj}: {obj.qualified_name} = ...")
 
-            doc_node: DocNode | None = self.doc_tree[f"{type_path}.{field_obj}"]
-            assert doc_node is not None
+            doc_node = self._require_doc_node(f"{type_path}.{field_obj}")
             lines.extend(doc_node.doc_string(line_length=self.line_length, indent=indent + 1))
 
         return lines
@@ -562,8 +568,7 @@ class Builder:
         ]
 
         type_path: str = self._type_doc_path(obj, parent_path)
-        doc_node: DocNode | None = self.doc_tree[type_path]
-        assert doc_node is not None
+        doc_node: DocNode = self._require_doc_node(type_path)
         lines.extend(doc_node.doc_string(line_length=self.line_length, indent=indent))
 
         return lines
@@ -691,7 +696,8 @@ def format_stubs(args: BuildArguments) -> None:
 
     files: Sequence[str] = [str(f.resolve()) for f in args.output_dir.rglob("*.pyi")]
 
-    process = subprocess.run(
+    # Execute the local ruff binary with fixed arguments and no shell.
+    process = subprocess.run(  # nosec B603
         [
             find_ruff_bin(),
             "check",
@@ -718,7 +724,8 @@ def format_stubs(args: BuildArguments) -> None:
     if process.stderr:
         logger.error(process.stderr)
 
-    process = subprocess.run(
+    # Execute the local ruff binary with fixed arguments and no shell.
+    process = subprocess.run(  # nosec B603
         [
             find_ruff_bin(),
             "format",
@@ -799,9 +806,7 @@ def command_build(args: BuildArguments) -> CommandResult:
     for skeleton_file in Path().glob(args.skeletons):
         logger.info("Loading skeletons file: '%s'", skeleton_file)
         skeleton: CAssembly = CAssembly.from_json(json.loads(skeleton_file.read_text()))
-        namespaces: Mapping[str, CNamespace] = (
-            merge_mapping(namespaces, skeleton.namespaces, CNamespace.merge) or {}
-        )
+        namespaces = merge_mapping(namespaces, skeleton.namespaces, CNamespace.merge) or {}
 
     build_stubs(
         builder,
