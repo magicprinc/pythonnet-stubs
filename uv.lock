@@ -545,6 +545,35 @@ wheels = [
 ]
 
 [[package]]
+name = "pythonnet-stubs"
+source = { editable = "." }
+dependencies = [
+    { name = "pythonnet" },
+]
+
+[package.optional-dependencies]
+tests = [
+    { name = "bandit" },
+    { name = "mypy" },
+    { name = "pytest" },
+    { name = "pytest-cov" },
+    { name = "ruff" },
+    { name = "tox" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "bandit", marker = "extra == 'tests'", specifier = ">=1.9" },
+    { name = "mypy", marker = "extra == 'tests'", specifier = ">=2.4" },
+    { name = "pytest", marker = "extra == 'tests'", specifier = ">=9.0.2" },
+    { name = "pytest-cov", marker = "extra == 'tests'", specifier = ">=7.1" },
+    { name = "pythonnet", specifier = ">=3.0.0" },
+    { name = "ruff", marker = "extra == 'tests'", specifier = ">=0.17" },
+    { name = "tox", marker = "extra == 'tests'", specifier = ">=4.32.0" },
+]
+provides-extras = ["tests"]
+
+[[package]]
 name = "pyyaml"
 version = "6.0.5"
 source = { registry = "https://pypi.org/simple" }
@@ -644,35 +673,6 @@ sdist = { url = "https://files.pythonhosted.org/packages/7a/ec/b628c3b1613fe9340
 wheels = [
     { url = "https://files.pythonhosted.org/packages/10/78/918aaff2864a8829d061db40acb9da04c89e5c3a01d65932b34432ebd78b/stevedore-5.10.0-py3-none-any.whl", hash = "sha256:47c48dc09e75933106c1bba0a7690eef3b5acecdb807df6d47cc40b2532fa927", size = 56789, upload-time = "2026-11-12T11:47:04.273Z" },
 ]
-
-[[package]]
-name = "stubgen"
-source = { editable = "." }
-dependencies = [
-    { name = "pythonnet" },
-]
-
-[package.optional-dependencies]
-tests = [
-    { name = "bandit" },
-    { name = "mypy" },
-    { name = "pytest" },
-    { name = "pytest-cov" },
-    { name = "ruff" },
-    { name = "tox" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "bandit", marker = "extra == 'tests'", specifier = ">=1.9" },
-    { name = "mypy", marker = "extra == 'tests'", specifier = ">=2.4" },
-    { name = "pytest", marker = "extra == 'tests'", specifier = ">=9.0.2" },
-    { name = "pytest-cov", marker = "extra == 'tests'", specifier = ">=7.1" },
-    { name = "pythonnet", specifier = ">=3.0.0" },
-    { name = "ruff", marker = "extra == 'tests'", specifier = ">=0.17" },
-    { name = "tox", marker = "extra == 'tests'", specifier = ">=4.32.0" },
-]
-provides-extras = ["tests"]
 
 [[package]]
 name = "tox"

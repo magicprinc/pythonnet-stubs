@@ -1,26 +1,27 @@
 # https://setuptools.pypa.io/en/latest/userguide/pyproject_config.html
 
 [project]
-name = "stubgen"
-#version = ""  # Defined by setuptools_scm
-description = "A library for generating stubs of .NET libraries"
+name = "pythonnet-stubs"
+description = "Generate Python type stubs (.pyi) for .NET assemblies using pythonnet"
 readme = { file = "README.md", content-type = "text/markdown" }
-#license = { file = "LICENSE" }
+license = { file = "LICENSE" }
 authors = [
     { name = "Ryan Smith", email = "Ryan.Smith1215@gmail.com" },
 ]
-maintainers = []
+maintainers = [
+    { name = "Andrej Fink" },
+]
 keywords = [
     "pythonnet",
+    "dotnet",
+    "stubgen",
+    "type stubs",
+    "stubs",
     "generator",
-    "code generating code",
 ]
 classifiers = [
     "Development Status :: 5 - Production/Stable",
     "Environment :: Console",
-    "Framework :: Flake8",
-    "Framework :: Pytest",
-    "Framework :: tox",
     "Intended Audience :: Developers",
     "License :: OSI Approved :: MIT License",
     "Programming Language :: Python",
@@ -30,7 +31,6 @@ classifiers = [
     "Topic :: Software Development :: Build Tools",
     "Topic :: Software Development :: Code Generators",
     "Topic :: Software Development :: Documentation",
-    "Topic :: Software Development :: Version Control :: Git",
     "Topic :: Utilities",
     "Typing :: Typed",
 ]
@@ -44,11 +44,11 @@ dynamic = ["version"]
 Homepage = "https://github.com/magicprinc/pythonnet-stubs"
 Download = "https://github.com/magicprinc/pythonnet-stubs/releases"
 Source = "https://github.com/magicprinc/pythonnet-stubs"
-Documentation = "https://github.com/magicprinc/pythonnet-stubs/wiki"
+Documentation = "https://github.com/magicprinc/pythonnet-stubs#readme"
 "Issue Tracker" = "https://github.com/magicprinc/pythonnet-stubs/issues"
 
 [project.scripts]
-stubgen = "stubgen.__main__:main"
+pythonnet-stubgen = "stubgen.__main__:main"
 
 [project.optional-dependencies]
 tests = [

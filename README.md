@@ -1,4 +1,4 @@
-# stubgen
+# pythonnet-stubs
 
 [![CI](https://github.com/magicprinc/pythonnet-stubs/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/magicprinc/pythonnet-stubs/actions/workflows/ci.yml)
 [![CodeQL](https://github.com/magicprinc/pythonnet-stubs/actions/workflows/codeql.yml/badge.svg?branch=master)](https://github.com/magicprinc/pythonnet-stubs/actions/workflows/codeql.yml)
@@ -6,9 +6,17 @@
 [![Python](https://img.shields.io/badge/python-3.13%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
 [![License: MIT](https://img.shields.io/github/license/magicprinc/pythonnet-stubs)](LICENSE)
 
-`stubgen` generates type stubs (`.pyi`) for .NET assemblies using Python.NET
-(`pythonnet`). It extracts assembly metadata and compiler XML documentation into
-JSON files, then builds a namespace-based stub package with Python docstrings.
+`pythonnet-stubs` provides `stubgen`, a tool that generates type stubs (`.pyi`)
+for .NET assemblies using Python.NET (`pythonnet`). It extracts assembly
+metadata and compiler XML documentation into JSON files, then builds a
+namespace-based stub package with Python docstrings.
+
+## Project origin
+
+`pythonnet-stubs` is a fork of the original `stubgen` project by Ryan Smith,
+maintained by Andrej Fink. The original code is Copyright (c) 2021 Ryan Smith;
+fork changes are Copyright (c) 2026 Andrej Fink. Both are distributed under the
+MIT License.
 
 ## Requirements
 
@@ -24,6 +32,12 @@ JSON files, then builds a namespace-based stub package with Python docstrings.
 
 ## Installation
 
+From PyPI:
+
+```bash
+python -m pip install pythonnet-stubs
+```
+
 Install from a checkout:
 
 ```bash
@@ -38,7 +52,7 @@ python -m pip install ".[tests]"
 
 From the repository root without installing, prefix commands with
 `PYTHONPATH=src` (Windows PowerShell: `$env:PYTHONPATH = "src"`). The console
-script `stubgen` is equivalent to `python -m stubgen`.
+script `pythonnet-stubgen` and `python -m stubgen` invoke the same CLI.
 
 ## Command line
 
@@ -55,8 +69,9 @@ Global options must come before the subcommand:
 | `-o`, `--output-dir DIR` | Output directory, created if missing. Default: `.`. |
 | `-t`, `--threads N` | Number of worker threads. Default: `1`. |
 
-Use `python -m stubgen --help`, `python -m stubgen extract --help` and
-`python -m stubgen build --help` for the authoritative option lists.
+Use `pythonnet-stubgen --help` (or `python -m stubgen --help`),
+`python -m stubgen extract --help` and `python -m stubgen build --help` for the
+authoritative option lists.
 
 ### `extract`
 
@@ -187,6 +202,14 @@ GitHub Actions verifies the project on every push and pull request:
 - Dependabot checks GitHub Actions and Python dependency updates weekly.
 
 All workflow actions are pinned to full commit SHAs.
+
+## Releasing
+
+Releases are published to PyPI from `vX.Y.Z` tags by
+`.github/workflows/release.yml` using PyPI Trusted Publishing (OIDC, with no
+API token stored in the repository). Configure a pending publisher for project
+`pythonnet-stubs`, repository `magicprinc/pythonnet-stubs`, workflow
+`release.yml`, and environment `pypi` before pushing a release tag.
 
 ## License
 

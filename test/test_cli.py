@@ -29,23 +29,27 @@ def test_cli_help_and_version_from_source() -> None:
     """Run the CLI help and version commands from the source tree."""
     env = {**os.environ, "PYTHONPATH": str(Path(__file__).parents[1] / "src")}
 
-    version = subprocess.run(
-        [sys.executable, "-m", "stubgen", "--version"],
-        capture_output=True,
-        check=False,
-        env=env,
-        text=True,
-    )
-    help_result = subprocess.run(
-        [sys.executable, "-m", "stubgen", "--help"],
-        capture_output=True,
-        check=False,
-        env=env,
-        text=True,
-    )
+    for command in (
+        [sys.executable, "-m", "stubgen"],
+        [sys.executable, "-c", "from stubgen.__main__ import main; main()"],
+    ):
+        version = subprocess.run(
+            [*command, "--version"],
+            capture_output=True,
+            check=False,
+            env=env,
+            text=True,
+        )
+        help_result = subprocess.run(
+            [*command, "--help"],
+            capture_output=True,
+            check=False,
+            env=env,
+            text=True,
+        )
 
-    assert version.returncode == 0, version.stderr
-    assert version.stdout.strip()
-    assert help_result.returncode == 0, help_result.stderr
-    assert "extract" in help_result.stdout
-    assert "build" in help_result.stdout
+        assert version.returncode == 0, version.stderr
+        assert version.stdout.strip()
+        assert help_result.returncode == 0, help_result.stderr
+        assert "extract" in help_result.stdout
+        assert "build" in help_result.stdout

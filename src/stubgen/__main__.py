@@ -38,7 +38,7 @@ def _version() -> str:
     from importlib.metadata import version
 
     try:
-        return version("stubgen")
+        return version("pythonnet-stubs")
     except PackageNotFoundError:
         return "0.0.0+source"
 
@@ -85,9 +85,10 @@ def _setup_parser() -> ArgumentParser:
 def main(*args: str) -> CommandResult:
     """Run stubgen with arguments."""
     exit_code: CommandResult = 0
+    argv = args or sys.argv[1:]
     try:
         parser: ArgumentParser = _setup_parser()
-        parsed_args: Namespace = parser.parse_args(args)
+        parsed_args: Namespace = parser.parse_args(argv)
 
         verbose: bool = parsed_args.verbose
         if verbose:

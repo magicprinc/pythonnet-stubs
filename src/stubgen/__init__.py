@@ -1,3 +1,3 @@
-"""A library for generating stubs of .NET libraries."""
+"""Generate Python type stubs for .NET assemblies using pythonnet."""
 
 from __future__ import annotations
