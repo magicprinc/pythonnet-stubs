@@ -29,10 +29,22 @@ def test_cli_help_and_version_from_source() -> None:
     """Run the CLI help and version commands from the source tree."""
     env = {**os.environ, "PYTHONPATH": str(Path(__file__).parents[1] / "src")}
 
-    for command in (
-        [sys.executable, "-m", "stubgen"],
-        [sys.executable, "-c", "from stubgen.__main__ import main; main()"],
-    ):
+    cases = (
+        ([sys.executable, "-m", "stubgen"], "python -m stubgen"),
+        ([sys.executable, "-c", "from stubgen.__main__ import main; main()"], "python -m stubgen"),
+        (
+            [
+                sys.executable,
+                "-c",
+                (
+                    "import sys; sys.argv[0] = 'pythonnet-stubgen'; "
+                    "from stubgen.__main__ import main; main()"
+                ),
+            ],
+            "pythonnet-stubgen",
+        ),
+    )
+    for command, expected_program in cases:
         version = subprocess.run(
             [*command, "--version"],
             capture_output=True,
@@ -51,5 +63,6 @@ def test_cli_help_and_version_from_source() -> None:
         assert version.returncode == 0, version.stderr
         assert version.stdout.strip()
         assert help_result.returncode == 0, help_result.stderr
+        assert help_result.stdout.startswith(f"usage: {expected_program} ")
         assert "extract" in help_result.stdout
         assert "build" in help_result.stdout

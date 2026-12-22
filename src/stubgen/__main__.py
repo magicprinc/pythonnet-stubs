@@ -43,10 +43,17 @@ def _version() -> str:
         return "0.0.0+source"
 
 
+def _program_name() -> str:
+    executable = Path(sys.argv[0]).name.lower()
+    if executable in {"pythonnet-stubgen", "pythonnet-stubgen.exe"}:
+        return "pythonnet-stubgen"
+    return "python -m stubgen"
+
+
 def _setup_parser() -> ArgumentParser:
     import stubgen
 
-    parser: ArgumentParser = ArgumentParser(prog=stubgen.__name__, description=stubgen.__doc__)
+    parser: ArgumentParser = ArgumentParser(prog=_program_name(), description=stubgen.__doc__)
 
     parser.add_argument("-v", "--version", action="version", version=_version())
     parser.add_argument("--verbose", action="store_true", help="set log level to DEBUG")

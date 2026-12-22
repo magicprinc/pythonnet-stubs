@@ -57,7 +57,7 @@ script `pythonnet-stubgen` and `python -m stubgen` invoke the same CLI.
 ## Command line
 
 ```text
-usage: stubgen [-h] [-v] [--verbose] [-o OUTPUT_DIR] [-t THREADS] command ...
+usage: python -m stubgen [-h] [-v] [--verbose] [-o OUTPUT_DIR] [-t THREADS] command ...
 ```
 
 Global options must come before the subcommand:
@@ -76,7 +76,7 @@ authoritative option lists.
 ### `extract`
 
 ```text
-usage: stubgen extract [-h] [-s] [-p PATHS] [-a | -b | -c] [assemblies ...]
+usage: python -m stubgen extract [-h] [-s] [-p PATHS] [-a | -b | -c] [assemblies ...]
 ```
 
 Loads each assembly through Python.NET (`clr.AddReference`) and writes two files
@@ -119,7 +119,7 @@ backslashes escaped.
 ### `build`
 
 ```text
-usage: stubgen build [-h] [-l LINE_LENGTH] [-f] skeletons docs
+usage: python -m stubgen build [-h] [-l LINE_LENGTH] [-f] skeletons docs
 ```
 
 Merges the matching skeleton and doc JSON files and writes a stub tree under

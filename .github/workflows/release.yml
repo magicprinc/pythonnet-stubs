@@ -35,6 +35,7 @@ jobs:
           python - <<'PY'
           import os
           import pathlib
+          import tarfile
           import zipfile
 
           tag = os.environ["GITHUB_REF_NAME"]
@@ -43,16 +44,23 @@ jobs:
           dist = pathlib.Path("dist")
           wheel = dist / f"pythonnet_stubs-{version}-py3-none-any.whl"
           sdist = dist / f"pythonnet_stubs-{version}.tar.gz"
-          files = sorted(p.name for p in dist.iterdir())
-          assert wheel.is_file(), f"missing {wheel}; found {files}"
-          assert sdist.is_file(), f"missing {sdist}; found {files}"
+          files = sorted(p.name for p in dist.iterdir() if p.name != ".gitignore")
+          expected_files = sorted([wheel.name, sdist.name])
+          assert files == expected_files, f"unexpected dist files: {files}"
           with zipfile.ZipFile(wheel) as archive:
               metadata_names = [n for n in archive.namelist() if n.endswith(".dist-info/METADATA")]
               assert len(metadata_names) == 1, metadata_names
-              metadata = archive.read(metadata_names[0]).decode("utf-8")
-          lines = metadata.splitlines()
-          assert "Name: pythonnet-stubs" in lines, lines[:10]
-          assert f"Version: {version}" in lines, lines[:10]
+              wheel_metadata = archive.read(metadata_names[0]).decode("utf-8")
+          with tarfile.open(sdist) as archive:
+              metadata_names = [
+                  n for n in archive.getnames() if n.count("/") == 1 and n.endswith("/PKG-INFO")
+              ]
+              assert len(metadata_names) == 1, metadata_names
+              sdist_metadata = archive.extractfile(metadata_names[0]).read().decode("utf-8")
+          for label, metadata in (("wheel", wheel_metadata), ("sdist", sdist_metadata)):
+              lines = metadata.splitlines()
+              assert "Name: pythonnet-stubs" in lines, (label, lines[:10])
+              assert f"Version: {version}" in lines, (label, lines[:10])
           PY
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
