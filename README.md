@@ -3,8 +3,8 @@
 [![CI](https://github.com/magicprinc/pythonnet-stubs/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/magicprinc/pythonnet-stubs/actions/workflows/ci.yml)
 [![CodeQL](https://github.com/magicprinc/pythonnet-stubs/actions/workflows/codeql.yml/badge.svg?branch=master)](https://github.com/magicprinc/pythonnet-stubs/actions/workflows/codeql.yml)
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/magicprinc/pythonnet-stubs/badge)](https://scorecard.dev/viewer/?uri=github.com/magicprinc/pythonnet-stubs)
-[![PyPI](https://img.shields.io/pypi/v/pythonnet-stubs?logo=pypi&logoColor=white)](https://pypi.org/project/pythonnet-stubs/)
-[![Python versions](https://img.shields.io/pypi/pyversions/pythonnet-stubs?logo=python&logoColor=white)](https://pypi.org/project/pythonnet-stubs/)
+[![PyPI](https://img.shields.io/pypi/v/pythonnet-stubs?style=flat&logo=pypi&logoColor=white)](https://pypi.org/project/pythonnet-stubs/)
+[![Python versions](https://img.shields.io/pypi/pyversions/pythonnet-stubs?style=flat&logo=python&logoColor=white)](https://pypi.org/project/pythonnet-stubs/)
 [![License: MIT](https://img.shields.io/github/license/magicprinc/pythonnet-stubs)](LICENSE)
 
 `pythonnet-stubs` provides `stubgen`, a tool that generates type stubs (`.pyi`)
