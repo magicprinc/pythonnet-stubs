@@ -192,11 +192,16 @@ python -m compileall -q src/stubgen
 `tox.ini` also defines coverage environments (`clean`, `py313`, `report`) with
 Ruff available in the test environment.
 
+CI installs the locked dependency set from `uv.lock` with
+`uv sync --locked --extra tests`; direct `pip install ".[tests]"` remains
+supported for local development.
+
 GitHub Actions verifies the project on every push and pull request:
 
 - `CI` (`ci.yml`): Ruff lint/format, mypy, and Bandit; tests on Windows and
-  Ubuntu with Python 3.13 and a 90% branch-coverage threshold; and a source
-  distribution/wheel build check.
+  Ubuntu with Python 3.13 and 3.14, a 90% branch-coverage threshold, and
+  dependencies installed from `uv.lock`; and a source distribution/wheel build
+  check.
 - `CodeQL` (`codeql.yml`): Python code scanning.
 - `Scorecard supply-chain security` (`scorecard.yml`): OpenSSF Scorecard
   analysis.
@@ -208,9 +213,14 @@ All workflow actions are pinned to full commit SHAs.
 
 Releases are published to PyPI from `vX.Y.Z` tags by
 `.github/workflows/release.yml` using PyPI Trusted Publishing (OIDC, with no
-API token stored in the repository). Configure a pending publisher for project
-`pythonnet-stubs`, repository `magicprinc/pythonnet-stubs`, workflow
-`release.yml`, and environment `pypi` before pushing a release tag.
+API token stored in the repository). The workflow also attests the wheel and
+sdist build provenance with GitHub artifact attestations (`actions/attest`),
+publishes the resulting Sigstore bundle as
+`pythonnet_stubs-X.Y.Z.sigstore.json`, and creates the GitHub Release with the
+distributions, provenance bundle, and generated release notes. Configure a
+pending publisher for project `pythonnet-stubs`, repository
+`magicprinc/pythonnet-stubs`, workflow `release.yml`, and environment `pypi`
+before pushing a release tag.
 
 ## License
 

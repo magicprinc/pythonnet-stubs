@@ -17,6 +17,10 @@ jobs:
     name: Build distributions
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -62,10 +66,26 @@ jobs:
               assert "Name: pythonnet-stubs" in lines, (label, lines[:10])
               assert f"Version: {version}" in lines, (label, lines[:10])
           PY
+      - name: Attest build provenance
+        id: attest
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6  # v4.2.2
+        with:
+          subject-path: dist/*
+      - name: Stage signed provenance bundle
+        env:
+          BUNDLE_PATH: ${{ steps.attest.outputs.bundle-path }}
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          cp "$BUNDLE_PATH" "pythonnet_stubs-${version}.sigstore.json"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: pythonnet-stubs-dist
           path: dist/*
+          if-no-files-found: error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: pythonnet-stubs-attestation
+          path: pythonnet_stubs-*.sigstore.json
           if-no-files-found: error
 
   publish:
@@ -86,3 +106,32 @@ jobs:
       - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086  # v1.14.3
         with:
           packages-dir: dist/
+
+  github-release:
+    name: Publish GitHub Release
+    needs: [build, publish]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          pattern: pythonnet-stubs-*
+          path: release-assets
+          merge-multiple: true
+      - name: Verify release assets
+        run: |
+          test -f release-assets/*.whl
+          test -f release-assets/*.tar.gz
+          test -f release-assets/*.sigstore.json
+          ls -l release-assets
+      - name: Create GitHub Release
+        env:
+          GH_REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" release-assets/* \
+            --verify-tag \
+            --title "pythonnet-stubs $GITHUB_REF_NAME" \
+            --generate-notes
