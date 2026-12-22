@@ -55,10 +55,10 @@ pythonnet-stubgen = "stubgen.__main__:main"
 tests = [
     "bandit>=1.9",
     "mypy>=2.4",
-    "pytest>=9.0.2",
+    "pytest>=9.0.3",
     "pytest-cov>=7.1",
     "ruff>=0.17",
-    "tox>=4.32.0",
+    "tox>=4.71.1",
 ]
 
 [build-system]

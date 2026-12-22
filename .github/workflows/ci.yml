@@ -21,15 +21,15 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           fetch-depth: 0
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d  # v10.4.0
         with:
-          python-version: "3.13"
-      - run: python -m pip install --upgrade pip
-      - run: python -m pip install ".[tests]"
-      - run: python -m ruff check src/stubgen test
-      - run: python -m ruff format --check src/stubgen test
-      - run: python -m mypy
-      - run: python -m bandit -q -c pyproject.toml -r src/stubgen
+          version: "0.13.10"
+      - name: Install locked test dependencies
+        run: uv sync --locked --extra tests --python 3.13
+      - run: uv run --no-sync python -m ruff check src/stubgen test
+      - run: uv run --no-sync python -m ruff format --check src/stubgen test
+      - run: uv run --no-sync python -m mypy
+      - run: uv run --no-sync python -m bandit -q -c pyproject.toml -r src/stubgen
 
   test:
     name: Test (${{ matrix.os }}, Python ${{ matrix.python-version }})
@@ -44,19 +44,19 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           fetch-depth: 0
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d  # v10.4.0
         with:
-          python-version: ${{ matrix.python-version }}
+          version: "0.13.10"
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73  # v6.1.0
         if: runner.os == 'Linux'
         with:
           dotnet-version: "8.0.x"
-      - run: python -m pip install --upgrade pip
-      - run: python -m pip install ".[tests]"
-      - run: python -m compileall -q src/stubgen
+      - name: Install locked test dependencies
+        run: uv sync --locked --extra tests --python ${{ matrix.python-version }}
+      - run: uv run --no-sync python -m compileall -q src/stubgen
       - name: Run tests
         run: >-
-          python -m pytest -q --cov=stubgen --cov-branch
+          uv run --no-sync python -m pytest -q --cov=stubgen --cov-branch
           --cov-report=term-missing --cov-fail-under=90
         env:
           PYTHONNET_RUNTIME: ${{ runner.os == 'Linux' && 'coreclr' || 'netfx' }}
